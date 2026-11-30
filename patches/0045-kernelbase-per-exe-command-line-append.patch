@@ -1,0 +1,86 @@
+Adopted from highball-engine (https://github.com/gauthierpiarrette/highball-engine, LGPL-2.1-or-later),
+patches/0006-kernelbase-per-exe-command-line-append.patch at commit ce8c7de245363c82dea62d5db41d956feb4e1a72
+(Gauthier Piarrette), unchanged. It has no header of its own; this one is this repository's.
+
+kernelbase: a registry value appends start options to one named program.
+
+HKCU\Software\Wine\AppDefaults\<program>.exe\CommandLineAppend (REG_SZ) is appended, after a space, to
+the command line of every process created from a file with that name. Proton keeps a fixed table in the
+same function for the same need; a registry value lets a launcher set it per Windows folder.
+
+The fault it is for: the Rockstar Games Launcher's sign-in window, drawn by Social Club's browser
+(SocialClubHelper.exe, CEF 143), stays fully transparent. The window belongs to the browser process, and
+Chromium draws it from a second, GPU process, whose DXMT swapchain refuses a window of another process.
+Launcher.exe starts SocialClubHelper.exe with its own fixed switch list, so a switch given to the
+launcher never reaches the browser (8 launcher starts on revision 13: no helper command line carried
+--in-process-gpu or --disable-gpu). This value is the only way to hand the browser such a switch.
+
+The FIXME line it logs is hidden under WINEDEBUG=fixme-all, as a launcher runs games.
+
+diff -ruN a/dlls/kernelbase/process.c b/dlls/kernelbase/process.c
+--- a/dlls/kernelbase/process.c	2026-09-04 15:52:59
++++ b/dlls/kernelbase/process.c	2026-09-04 15:53:00
+@@ -28,6 +28,7 @@
+ #include "winnls.h"
+ #include "wincontypes.h"
+ #include "winternl.h"
++#include "winreg.h"
+ 
+ #include "kernelbase.h"
+ #include "wine/debug.h"
+@@ -500,6 +501,41 @@
+     return ret;
+ }
+ 
++
++/* Highball: HKCU\Software\Wine\AppDefaults\<exe>\CommandLineAppend (REG_SZ) is appended to
++ * that executable's command line when it is created. Some programs never forward switches to
++ * the subprocesses they spawn (a launcher's CEF browser reads its own --log-severity and GPU
++ * switches only from its own command line), and Proton solves the same problem with a
++ * hard-coded table in this function; the registry keeps it per-app data the bottle can carry. */
++static WCHAR *highball_append_command_line( const WCHAR *app_name, const WCHAR *cmdline )
++{
++    const WCHAR *base = app_name, *p;
++    WCHAR key[MAX_PATH + 40], value[1024], *ret;
++    DWORD type, size = sizeof(value);
++    HKEY hkey;
++    size_t len;
++
++    if (!app_name || !cmdline) return NULL;
++    for (p = app_name; *p; p++) if (*p == '\\' || *p == '/') base = p + 1;
++    if (!*base || lstrlenW( base ) >= MAX_PATH) return NULL;
++    swprintf( key, ARRAY_SIZE(key), L"Software\\Wine\\AppDefaults\\%s", base );
++    if (RegOpenKeyExW( HKEY_CURRENT_USER, key, 0, KEY_QUERY_VALUE, &hkey )) return NULL;
++    if (RegQueryValueExW( hkey, L"CommandLineAppend", NULL, &type, (BYTE *)value, &size ) ||
++        type != REG_SZ || size < sizeof(WCHAR))
++    {
++        RegCloseKey( hkey );
++        return NULL;
++    }
++    RegCloseKey( hkey );
++    value[ARRAY_SIZE(value) - 1] = 0;
++    if (!value[0]) return NULL;
++    len = lstrlenW( cmdline ) + 1 + lstrlenW( value ) + 1;
++    if (!(ret = HeapAlloc( GetProcessHeap(), 0, len * sizeof(WCHAR) ))) return NULL;
++    swprintf( ret, len, L"%s %s", cmdline, value );
++    FIXME( "HIGHBALL: appended %s to the command line of %s\n", debugstr_w(value), debugstr_w(base) );
++    return ret;
++}
++
+ /**********************************************************************
+  *           CreateProcessInternalW   (kernelbase.@)
+  */
+@@ -543,6 +579,13 @@
+     {
+         if (!(tidy_cmdline = get_file_name( cmd_line, name, ARRAY_SIZE(name) ))) return FALSE;
+         app_name = name;
++    }
++
++    /* Highball: per-executable command-line append (see highball_append_command_line) */
++    if ((p = highball_append_command_line( app_name, tidy_cmdline )))
++    {
++        if (tidy_cmdline != cmd_line) HeapFree( GetProcessHeap(), 0, tidy_cmdline );
++        tidy_cmdline = p;
+     }
+ 
+     /* CW Hack 24938 */
