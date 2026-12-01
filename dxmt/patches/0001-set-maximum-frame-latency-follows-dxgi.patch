@@ -2,7 +2,8 @@ DXMT: follow DXGI's rules for SetMaximumFrameLatency (0 means the default of 3, 
 application's value from GetMaximumFrameLatency, and add DXVK's dxgi.maxFrameLatency.
 
 This repository's change. It is not offered to DXMT as a pull request; the finding goes to DXMT as an issue.
-Made against DXMT 3b252590cb; applies unchanged at 647b0020ba, which changes none of its files.
+Made against DXMT 3b252590cb. Refreshed at f0f9000034 (v0.81-rc.0), where bf14438 and 5e85544 add lines above three of
+its hunks in d3d11_device.cpp: their line numbers moved, their code did not.
 
 DXMT stored SetMaximumFrameLatency's value as it came, and its PresentBoundary waits for the GPU work of frame
 N - L. A game that passes 0, which DXGI defines as "back to the default", so got L = 0: every Present waited for the
@@ -34,7 +35,7 @@ index f283aa4..32b76e8 100644
  # It is multiplied by source output width & height to get the
  # final output resolution. 
 diff --git a/src/d3d11/d3d11_device.cpp b/src/d3d11/d3d11_device.cpp
-index 62efc67..9b9e1d9 100644
+index 15118d9..cbee128 100644
 --- a/src/d3d11/d3d11_device.cpp
 +++ b/src/d3d11/d3d11_device.cpp
 @@ -1,4 +1,5 @@
@@ -43,7 +44,7 @@ index 62efc67..9b9e1d9 100644
  #include "d3d11_fence.hpp"
  #include "d3d11_input_layout.hpp"
  #include "d3d11_interfaces.hpp"
-@@ -1140,6 +1141,8 @@ public:
+@@ -1145,6 +1146,8 @@ public:
          cmd_queue_(this->device->queue()),
          d3d11_device_(this, adapter, feature_level, feature_flags,
                        *this->device.get()) {
@@ -52,7 +53,7 @@ index 62efc67..9b9e1d9 100644
      if (adapter_->GetLocalD3DKMT()) {
        D3DKMT_CREATEDEVICE create = {};
        create.hAdapter = adapter_->GetLocalD3DKMT();
-@@ -1258,13 +1261,17 @@ public:
+@@ -1266,13 +1269,17 @@ public:
    }
  
    HRESULT STDMETHODCALLTYPE SetMaximumFrameLatency(UINT MaxLatency) override {
@@ -72,7 +73,7 @@ index 62efc67..9b9e1d9 100644
      }
      return S_OK;
    }
-@@ -1305,10 +1312,21 @@ public:
+@@ -1313,10 +1320,21 @@ public:
    D3DKMT_HANDLE STDMETHODCALLTYPE GetLocalD3DKMT() final { return local_kmt_; }
  
  private:
