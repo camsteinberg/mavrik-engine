@@ -588,9 +588,9 @@
       "component": "wine-gecko",
       "version": "2.47.4",
       "url": "https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-src.tar.xz",
-      "size": null,
-      "sha256": null,
-      "note": "not on GitHub: pinned once it is downloaded from this address"
+      "size": 197407844,
+      "sha256": "bf31b6619570ce289f07298bdd670081635cd12104010050f06c16e44ccd153f",
+      "note": "Wine Gecko's source for 2.47.4. Its size and sha256 are those of a download from this address on 2026-11-30; they have not been checked against an outside sum."
     },
     "dxmt-winecrt0-source": {
       "component": "dxmt",
@@ -654,7 +654,7 @@
       "component": "media:glib",
       "version": "2.82.4",
       "url": "https://download.gnome.org/sources/glib/2.82/glib-2.82.4.tar.xz",
-      "size": null,
+      "size": 5556896,
       "sha256": "37dd0877fe964cd15e9a2710b044a1830fb1bd93652a6d0cb6b8b2dff187c709",
       "note": "the tarball cerbero 1.28.8 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
     },
@@ -662,7 +662,7 @@
       "component": "media:ffmpeg",
       "version": "7.1",
       "url": "https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz",
-      "size": null,
+      "size": 11011364,
       "sha256": "40973d44970dbc83ef302b0609f2e74982be2d85916dd2ee7472d30678a7abe6",
       "note": "the tarball cerbero 1.28.8 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
     },
