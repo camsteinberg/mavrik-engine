@@ -451,7 +451,7 @@
     },
     "glib-copying": {
       "for": "media",
-      "url": "https://raw.githubusercontent.com/GNOME/glib/2.82.4/COPYING",
+      "url": "https://raw.githubusercontent.com/GNOME/glib/2.82.4/LICENSES/LGPL-2.1-or-later.txt",
       "size": 25967,
       "sha256": "fa6f36630bb1e0c571d34b2bbdf188d08495c9dbf58f28cac112f303fc1f58fb"
     },
