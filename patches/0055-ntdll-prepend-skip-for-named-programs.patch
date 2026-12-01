@@ -1,0 +1,124 @@
+ntdll: programs named in MAVRIK_PREPEND_SKIP do not get WINEDLLPATH_PREPEND's folders.
+
+This repository's patch, on 0018. Not for WineHQ, which has no WINEDLLPATH_PREPEND.
+
+The fault: a launcher puts Apple's D3DMetal in front of DXMT for a whole game session through
+WINEDLLPATH_PREPEND (0018), so every program of the session gets it, the game's own launcher too.
+D3DMetal has d3d10, d3d11, dxgi, d3d12, d3d12core and nvapi64, and no d3d10core, d3d10_1 or d2d1.
+A 64-bit program that draws with Direct2D then gets the engine's d2d1 and d3d10_1, DXMT's d3d10core
+and D3DMetal's d3d11, which does not export D3D11CoreCreateDevice, and the process aborts at its
+first Direct2D device ("unimplemented function D3D11.DLL.D3D11CoreCreateDevice"). The Rockstar
+Games Launcher ends this way in front of every DirectX 12 Rockstar game. Linking the export would
+not be enough: on D3DMetal's own device, Direct2D's CreateDeviceContext fails with E_NOTIMPL.
+
+What it does: MAVRIK_PREPEND_SKIP lists programs, separated by ';' (entries are Windows names, and a
+full path holds ':'). Each entry is a file name or the end of a Windows path, matched without case
+against the end of the program's path at a '\' boundary, so "Launcher.exe" names every program of
+that name and "Rockstar Games\Launcher\Launcher.exe" only that one. A process whose main program
+matches drops the folders WINEDLLPATH_PREPEND added before its first DLL loads (start_main_thread,
+right after the load order reads the program's name from the same path), so it loads the engine's
+own builtins, as in a session without the prepend: DXMT's d3d11, dxgi, d3d10core and nvapi64, and
+Wine's d3d12. Every other process keeps the prepended folders. Each process decides by its own
+path; both variables pass to its children in the Unix environment, so a listed launcher still
+starts its game with D3DMetal, and a listed child of an unlisted program skips. WINEDLLPATH and
+folders added later at run time are kept. WINEDEBUG=+loaddll logs the skip.
+
+Measured with tools/d2dprobe.c and D3DMetal 4.0b3 in front, as a launcher sets it: unlisted, the
+probe's D3D10CreateDevice1 aborts as above; listed, it loads DXMT's d3d11, the device is made, and
+Direct2D on a D3D11 device clears a texture that reads back red in every pixel. A listed program
+maps DXMT's dxgi and nvapi64 and none of D3DMetal's DLLs; an unlisted one in the same session maps
+D3DMetal's d3d11, dxgi, d3d12, d3d12core and nvapi64. The same variable on an engine without this
+patch changes nothing.
+
+Limits: the process's WINEDLLDIRn variables (its Windows environment, built before the program is
+known) still name the prepended folders; only the prefix bootstrap and 16-bit lookups read them. A
+main program that is itself a builtin (in system32) is loaded before the decision.
+CX_APPLEGPTK_LIBD3DSHARED_PATH is left alone, so a listed program still registers its code
+regions through D3DMetal's libd3dshared, as every program of the session does.
+
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -98,6 +98,7 @@
+ WINE_DEFAULT_DEBUG_CHANNEL(module);
+ WINE_DECLARE_DEBUG_CHANNEL(steamclient);
+ WINE_DECLARE_DEBUG_CHANNEL(syscall);
++WINE_DECLARE_DEBUG_CHANNEL(loaddll);
+ 
+ #if defined __i386__ || defined __x86_64__
+ #define SO_DLLS_SUPPORTED
+@@ -391,7 +392,59 @@
+     if (path_len > dll_path_maxlen)
+         dll_path_maxlen = path_len;
+ }
++
++/* mavrik: how many of dll_paths' first entries came from WINEDLLPATH_PREPEND */
++static unsigned int prepend_count;
+ 
++/* mavrik: whether the Windows path image ends with one of list's entries, separated by ';': a file name,
++ * or the end of a path ("Rockstar Games\Launcher\Launcher.exe"), matched without case at a '\' boundary,
++ * '/' read as '\' */
++static BOOL image_in_list( const WCHAR *image, const char *list )
++{
++    size_t image_len = wcslen( image );
++    const char *p = list, *end;
++    WCHAR entry[MAX_PATH];
++    DWORD len, i;
++
++    for (; *p; p = *end ? end + 1 : end)
++    {
++        for (end = p; *end && *end != ';'; end++) ;
++        if (end == p || end - p >= MAX_PATH) continue;
++        len = ntdll_umbstowcs( p, end - p, entry, ARRAY_SIZE(entry) );
++        if (!len || len > image_len) continue;
++        for (i = 0; i < len; i++)
++        {
++            WCHAR a = image[image_len - len + i], b = entry[i];
++            if (a == '/') a = '\\';
++            if (b == '/') b = '\\';
++            if (towupper( a ) != towupper( b )) break;
++        }
++        if (i < len) continue;
++        if (len == image_len || image[image_len - len - 1] == '\\' || image[image_len - len - 1] == '/' ||
++            entry[0] == '\\' || entry[0] == '/')
++            return TRUE;
++    }
++    return FALSE;
++}
++
++/* mavrik: a program named in MAVRIK_PREPEND_SKIP does not get WINEDLLPATH_PREPEND's folders, so it loads
++ * the engine's own builtins while every other program of the session keeps the prepended ones. Each process
++ * decides from its own main image, before its first DLL loads; the Unix environment, both variables
++ * included, passes to its children unchanged, so each child decides from its own name. */
++static void skip_prepended_dll_paths( const WCHAR *image )
++{
++    const char *list = getenv( "MAVRIK_PREPEND_SKIP" );
++    unsigned int i;
++
++    if (!prepend_count || !list || !image || !image_in_list( image, list )) return;
++    TRACE_(loaddll)( "%s is in MAVRIK_PREPEND_SKIP: the %u WINEDLLPATH_PREPEND folders are not searched\n",
++                     debugstr_w(image), prepend_count );
++    for (i = 0; i < prepend_count; i++) free( (char *)dll_paths[i] );
++    for (i = 0; dll_paths[i + prepend_count]; i++) dll_paths[i] = dll_paths[i + prepend_count];
++    dll_paths[i] = NULL;
++    prepend_count = 0;
++}
++
+ static void set_dll_path(void)
+ {
+     char *p, *path = getenv( "WINEDLLPATH" );
+@@ -410,6 +463,7 @@
+         for (p = strtok( path_prepend, ":" ); p; p = strtok( NULL, ":" )) dll_paths[count++] = strdup( p );
+         free( path_prepend );
+     }
++    prepend_count = count;
+ 
+     if (!build_dir) dll_paths[count++] = dll_dir;
+ 
+@@ -2569,6 +2623,7 @@
+     init_startup_info();
+     *(ULONG_PTR *)&peb->CloudFileFlags = get_image_address();
+     set_load_order_app_name( main_wargv[0] );
++    skip_prepended_dll_paths( main_wargv[0] );
+     init_thread_stack( teb, 0, 0, 0 );
+     NtCreateKeyedEvent( &keyed_event, GENERIC_READ | GENERIC_WRITE, NULL, 0 );
+     load_ntdll();
