@@ -2,15 +2,17 @@
 # build-deps.sh PATHS_JSON WORK PREFIX [LIBRARY...]
 #
 # Builds the Unix libraries Wine loads at run time from their pinned source tarballs
-# (inputs.json): gmp, nettle, gnutls, freetype, SDL3 and sdl2-compat, for x86_64, into PREFIX. WORK is scratch
+# (inputs.json): gmp, nettle, libtasn1, gnutls, freetype, SDL3 and sdl2-compat, for x86_64, into PREFIX. WORK is scratch
 # space for the sources and build trees, removed when the build succeeds.
 # Each is built with the fewest options that still give Wine what it uses, so the
 # engine carries as few extra libraries as it can:
-#   gnutls  - with its own copies of libtasn1 and libunistring, no p11-kit, no IDN,
+#   gnutls  - with libtasn1 linked in and its own copy of libunistring, no p11-kit, no IDN,
 #             no compression, no gettext. Wine uses it for TLS and its crypto calls. Its
 #             system-wide priority file is turned off (an empty --with-system-priority-file),
 #             so GnuTLS reads no configuration from outside the engine.
 #   freetype - no harfbuzz, png or brotli; zlib and bzip2 come from macOS.
+#   libtasn1 - only its library, static, for GnuTLS to link in (GnuTLS 3.8.14 dropped its own copy),
+#             so the engine carries no separate libtasn1; its command-line tools are not built.
 #   gmp and nettle - "fat" builds that pick their CPU code at run time, so one build is
 #             safe on every Intel Mac and under Rosetta.
 #   sdl3 and sdl2-compat - Wine's winebus calls the SDL2 interface; sdl2-compat provides it on SDL3
@@ -73,17 +75,28 @@ d="$(unpack nettle)"
 echo "::endgroup::"
 fi
 
+if want libtasn1; then
+echo "::group::libtasn1"
+d="$(unpack libtasn1)"
+( cd "$d" && x86 ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-doc \
+    --disable-valgrind-tests && x86 make -C lib -j"$JOBS" && x86 make -C lib install )
+echo "::endgroup::"
+fi
+
 if want gnutls; then
 echo "::group::gnutls"
 d="$(unpack gnutls)"
 ( cd "$d" && x86 ./configure "${common[@]}" \
     --disable-doc --disable-manpages --disable-tests --disable-full-test-suite --disable-tools \
     --disable-cxx --disable-guile --disable-nls --disable-libdane \
-    --with-included-libtasn1 --with-included-unistring \
+    --with-included-unistring \
     --without-p11-kit --without-idn --without-tpm --without-tpm2 \
     --without-brotli --without-zstd --without-zlib --without-leancrypto \
     --with-system-priority-file= \
     && x86 make -j"$JOBS" && x86 make install )
+if otool -L "$PREFIX"/lib/libgnutls.*.dylib | grep tasn1 > /dev/null; then
+    echo "::error::libgnutls links a libtasn1 library; it must carry libtasn1 inside"; exit 1
+fi
 echo "::endgroup::"
 fi
 
@@ -134,6 +147,7 @@ fi
 # NOT_SHIPPED: licence-named files deeper in the tree that are not about code in the library.
 NOTICES_gmp=""
 NOTICES_nettle="descore.README"
+NOTICES_libtasn1=""
 NOTICES_gnutls="lib/accelerated/x86/license.txt lib/inih/LICENSE.txt lib/crau/LICENSE"
 NOTICES_freetype="docs/FTL.TXT docs/GPLv2.TXT src/bdf/README src/pcf/README"
 NOTICES_sdl3="src/hidapi/LICENSE.txt src/hidapi/LICENSE-bsd.txt src/video/yuv2rgb/LICENSE"
@@ -149,10 +163,12 @@ not_shipped() {  # not_shipped KEY PATH: the reason a licence file is not shippe
         sdl2-compat:test/*) echo "tests, not built" ;;
     esac
 }
-for key in gmp nettle gnutls freetype sdl3 sdl2-compat; do
+for key in gmp nettle libtasn1 gnutls freetype sdl3 sdl2-compat; do
     want "$key" || continue
     d="$(find "$WORK/$key" -mindepth 1 -maxdepth 1 -type d | sed -n "1,1p")"
     out="$PREFIX/share/licences/$key"
+    # libtasn1 is built into libgnutls, so its notices go with GnuTLS's.
+    [ "$key" = libtasn1 ] && out="$PREFIX/share/licences/gnutls/libtasn1"
     mkdir -p "$out"
     find "$d" -maxdepth 1 -type f \( -iname 'COPYING*' -o -iname 'LICENSE*' -o -iname 'LICENCE*' \
         -o -iname 'AUTHORS*' -o -iname 'README' -o -iname 'NOTICE*' \) -exec cp {} "$out/" \;

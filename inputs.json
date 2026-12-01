@@ -279,11 +279,22 @@
     "gnutls": {
       "role": "source",
       "component": "gnutls",
-      "version": "3.8.13",
-      "url": "https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.13.tar.xz",
-      "size": 7275324,
-      "sha256": "ffed8ec1bf09c2426d4f14aae377de4753b53e537d685e604e99a8b16ca9c97e",
-      "licence": "LGPL-2.1-or-later"
+      "version": "3.8.14",
+      "url": "https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.14.tar.xz",
+      "size": 7375044,
+      "sha256": "7e2d258071f5db9620aa7ff34259331d004f7beafa3eb18560cfaf60acfbf02a",
+      "licence": "LGPL-2.1-or-later",
+      "note": "GnuTLS 3.8.14 (2026-11-18). Its signature (.sig beside it) checks against GnuTLS's release keyring (gnutls.org/gnutls-release-keyring.gpg), and its sha256 is the one Homebrew's gnutls formula pins. From this version GnuTLS carries no copy of libtasn1, so libtasn1 is built from its own source first and linked in."
+    },
+    "libtasn1": {
+      "role": "source",
+      "component": "gnutls",
+      "version": "4.21.0",
+      "url": "https://ftp.gnu.org/gnu/libtasn1/libtasn1-4.21.0.tar.gz",
+      "size": 1816537,
+      "sha256": "1d8a444a223cc5464240777346e125de51d8e6abf0b8bac742ac84609167dc87",
+      "licence": "LGPL-2.1-or-later (the library; its GPL-3.0-or-later command-line tools are not built)",
+      "note": "libtasn1 4.21.0 (2026-01-08), the ASN.1 library GnuTLS needs. Its signature (.sig beside it) checks against GNU's keyring (ftp.gnu.org/gnu/gnu-keyring.gpg), and its sha256 is the one Homebrew's libtasn1 formula pins. build-deps.sh builds only its library, static, just before GnuTLS, which links it in: the engine carries no separate libtasn1, and its notices are in GnuTLS's licence folder. Its component is gnutls, so a release carries this source with GnuTLS's."
     },
     "freetype": {
       "role": "source",

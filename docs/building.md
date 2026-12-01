@@ -47,7 +47,7 @@ build refuses any input without a pinned hash.
 - **Media**: GStreamer and FFmpeg from GStreamer's official macOS packages, LGPL parts only, with no
   GPL file. They sit inside the engine, so the engine never uses a GStreamer.framework installed on
   the Mac.
-- **Unix libraries**: GnuTLS (with Nettle and GMP), FreeType, SDL3 and sdl2-compat, built here from
+- **Unix libraries**: GnuTLS (with Nettle, GMP and libtasn1), FreeType, SDL3 and sdl2-compat, built here from
   their source releases. Wine's game controller support (winebus) calls SDL2's interface; sdl2-compat
   gives it on SDL3, SDL's live line (SDL2 stopped at 2.32.10). sdl2-compat opens SDL3 at run time, so
   the engine carries SDL3 as `lib/libSDL3.dylib`, the first name sdl2-compat tries.
@@ -72,7 +72,7 @@ build refuses any input without a pinned hash.
   GnuTLS's system-wide priority file is turned off, so no file names the build machine's folders
   and GnuTLS reads no configuration from outside the engine.
 - Each library built here keeps the notices of the third-party code inside it (for example
-  CRYPTOGAMS and inih in GnuTLS, the BDF and PCF drivers in FreeType, HIDAPI in SDL3). The build
+  libtasn1, CRYPTOGAMS and inih in GnuTLS, the BDF and PCF drivers in FreeType, HIDAPI in SDL3). The build
   stops on any licence file in a source tree it has not been told about.
 - The Windows side is built for i386 and x86_64 with mingw-w64 gcc. llvm-mingw is known to break
   Steam's sign-in.
@@ -104,8 +104,8 @@ run's `gates/results.json` goes with the release's gate results. The workflow do
 yet, so it has to be checked by hand. A release carries the engine, its `.sha256`, the gate
 results and the source of every LGPL and MPL part:
 
-- Wine (the CrossOver source archive, with this repository's patches in the recipe), GnuTLS,
-  Nettle and GMP, Wine Mono and Wine Gecko;
+- Wine (the CrossOver source archive, with this repository's patches in the recipe), GnuTLS with
+  libtasn1, Nettle and GMP, Wine Mono and Wine Gecko;
 - DXMT, complete with its submodules (GitHub's tarball of a commit leaves them empty), with this
   repository's DXMT patches in the recipe, and the source
   of Wine's start-up code its `winemetal.dll` carries (winecrt0 and its headers, from 3Shain's Wine 8.16;

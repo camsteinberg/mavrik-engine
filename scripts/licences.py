@@ -110,7 +110,7 @@ COMPONENT_INFO = {
              "LLVM-exception, and others listed)", "DXMT, Direct3D 10 and 11 on Metal (64-bit files)"),
     "gmp": ("LGPL-3.0-or-later OR GPL-2.0-or-later", "GNU MP, used by GnuTLS"),
     "nettle": ("LGPL-3.0-or-later OR GPL-2.0-or-later", "Nettle, used by GnuTLS"),
-    "gnutls": ("LGPL-2.1-or-later (includes libtasn1: LGPL-2.1-or-later, libunistring: LGPL-3.0-or-later OR GPL-2.0-or-later, "
+    "gnutls": ("LGPL-2.1-or-later (includes libtasn1 4.21.0, built from its own source: LGPL-2.1-or-later, libunistring: LGPL-3.0-or-later OR GPL-2.0-or-later, "
                "CRYPTOGAMS: BSD-style, inih: BSD-3-Clause, crypto-auditing: MIT)", "GnuTLS, Wine's TLS"),
     "freetype": ("FTL (its BDF and PCF drivers: X11-style notices)", "FreeType, Wine's font rendering"),
     "sdl3": ("Zlib (includes HIDAPI under its BSD terms, and yuv2rgb: BSD-3-Clause)",

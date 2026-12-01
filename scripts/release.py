@@ -6,8 +6,8 @@
   release.py notes INPUTS NAME RUN_ID   print the release notes
 
 A release carries the engine, its checksum, and the source of every part whose licence asks for
-it: Wine (the CrossOver source archive and this repository's patches), GnuTLS, Nettle, GMP, Wine
-Mono, Wine Gecko, DXMT (its source with submodules, this repository's dxmt/patches in the recipe archive,
+it: Wine (the CrossOver source archive and this repository's patches), GnuTLS (with libtasn1), Nettle,
+GMP, Wine Mono, Wine Gecko, DXMT (its source with submodules, this repository's dxmt/patches in the recipe archive,
 and the source of the Wine start-up code its winemetal.dll carries), and the LGPL parts of the
 media component: the exact tarballs GStreamer's build recipes (cerbero 1.28.9) built them from, and
 cerbero itself, which holds the patches it applied. A part whose source is not pinned (an input with
