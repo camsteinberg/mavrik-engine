@@ -24,6 +24,8 @@ What it does, in order:
      install (WORK/dxmt-install), each the file whose sha256 its record (.build/dxmt.json) holds;
   6b. puts the Liberation fonts patch 0017's wine.inf copies into each prefix in share/wine/fonts,
      unchanged from their pinned archive (inputs.json's liberation-fonts "files", checked by size);
+  6c. builds the Epic stand-in, share/mavrik/EpicGamesLauncher.exe (EPIC_STANDIN), from tools/epicstandin.c
+     with mingw-w64 gcc, with no C runtime and no time stamp, so the same source and compiler make the same file;
   7. rewrites every load path that points outside the engine to @loader_path or @rpath, removes
      absolute run paths, gives Wine's Unix modules the run path @loader_path/../../ (lib/), and
      signs each changed file ad hoc;
@@ -70,6 +72,13 @@ LOADER_BUNDLE_NO_GAME_MODE_ID = "org.mavrik.engine.wine.without-game-mode"
 # The keys that make macOS treat the program as a game that supports Game Mode.
 GAME_MODE_KEYS = ("LSApplicationCategoryType", "LSSupportsGameMode", "GCSupportsGameMode")
 LOCAL_NETWORK_TEXT = "Games use the local network for multiplayer and to find devices."
+# The Epic stand-in (step 6c): a 64-bit Windows program a launcher starts in front of a game that refuses to start
+# unless EpicGamesLauncher.exe started it. Its source is this repository's; it links nothing but kernel32.
+EPIC_STANDIN = "share/mavrik/EpicGamesLauncher.exe"
+EPIC_STANDIN_SOURCE = "tools/epicstandin.c"
+EPIC_STANDIN_BUILD = ["x86_64-w64-mingw32-gcc", "-Os", "-s", "-nostdlib", "-ffreestanding", "-fno-stack-protector",
+                      "-Wl,--entry=standin_main", "-Wl,--subsystem,console", "-Wl,--no-insert-timestamp"]
+EPIC_STANDIN_LIBS = ["-lkernel32"]
 
 
 def loader_bundle_plist(version, game_mode=True):
@@ -382,6 +391,18 @@ class Assembler:
                 self.untouched.add(self.rel(target))
                 print(f"Liberation {name}: {size} bytes")
 
+    # 6c
+    def epic_standin(self):
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        dest = os.path.join(self.engine, EPIC_STANDIN)
+        if os.path.lexists(dest):
+            sys.exit(f"{EPIC_STANDIN} is already there")
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        run(EPIC_STANDIN_BUILD + ["-o", dest, os.path.join(repo, EPIC_STANDIN_SOURCE)] + EPIC_STANDIN_LIBS)
+        os.chmod(dest, 0o644)
+        self.mark(dest, "mavrik-engine")
+        print(f"{EPIC_STANDIN}: {os.path.getsize(dest)} bytes, sha256 {sha256(dest)}")
+
     # 7
     def fix_load_paths(self):
         libdir = os.path.join(self.engine, "lib")
@@ -456,6 +477,7 @@ def main(argv):
     a.media()
     a.dxmt()
     a.fonts()
+    a.epic_standin()
     a.fix_load_paths()
     a.loader_bundle()
     a.write()

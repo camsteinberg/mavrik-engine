@@ -25,6 +25,8 @@ LAYOUT = {
     "unix_libraries": "lib",
     "gstreamer_plugins": "lib/gstreamer-1.0",
     "bundle_identifier": "org.mavrik.engine",
+    # The Epic stand-in (assemble.py, EPIC_STANDIN): a launcher starts it in front of a game that needs it.
+    "epic_standin": "share/mavrik/EpicGamesLauncher.exe",
 }
 
 

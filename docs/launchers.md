@@ -14,6 +14,7 @@ this was written for, but any program that starts the engine can use the same sw
 | `lib/` | the Unix libraries Wine opens, MoltenVK and the media libraries, flat |
 | `lib/gstreamer-1.0/` | the GStreamer plugins |
 | `share/wine/` | Wine's data, Wine Mono and Wine Gecko |
+| `share/mavrik/` | `EpicGamesLauncher.exe`, the Epic stand-in (below) |
 | `licences/` | every part's licence and notices; `FILES.tsv` names the part every file belongs to |
 | `build-info.json` | what went in: inputs, patches, the toolchain, the recipe commit and the build run, and the folder layout (`layout`) |
 
@@ -123,6 +124,15 @@ folder and macOS is used, and no file names the machine or the folders it was bu
   (a string) is appended, after a space, to the command line of every process created from a file of that name
   (patch 0045, Highball's). It reaches a program that another program starts, such as a launcher's browser; the
   program named on Wine's own command line is not created that way and never gets it.
+- **Games that start only from the Epic Games Launcher**: some games bought on the Epic Games Store refuse to start
+  unless the program that started them is named `EpicGamesLauncher.exe` (Rockstar's games say "Relaunch from third
+  party platform required"). The engine carries a stand-in, `share/mavrik/EpicGamesLauncher.exe` (`layout.epic_standin`
+  in `build-info.json`, built from [`tools/epicstandin.c`](../tools/epicstandin.c)). A launcher starts it with the
+  game's program and arguments after it: `wine <engine>/share/mavrik/EpicGamesLauncher.exe <program> [arguments]`. It
+  starts the program with the rest of its own command line exactly as given (quotes and spacing kept), in the caller's
+  working folder and environment, waits for it and ends with its exit code. If it cannot start the program, it says why
+  on standard error and ends with exit code 1. It is a console program: started by a Windows program that has no
+  console, it gets a console window. Its file name is what the game checks, so it must keep it.
 - **Fixes from Highball's engine** (patches 0019 to 0033, each with its own header): the fiber and
   error-code slots macOS shares with Windows code (fiber games, Unity's error codes), Unity and
   Unreal videos under DXMT, old modules no longer turning data execution prevention off for a whole

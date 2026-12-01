@@ -117,7 +117,8 @@ COMPONENT_INFO = {
              "SDL3, Wine's game controller support, through sdl2-compat"),
     "sdl2-compat": ("Zlib", "sdl2-compat, the SDL2 interface Wine's game controller support calls, on SDL3"),
     "liberation-fonts": ("OFL-1.1", "the Liberation fonts, metric-compatible fonts wine.inf copies into each prefix's Fonts folder"),
-    "mavrik-engine": ("LGPL-2.1-or-later", "this repository's build files and build record"),
+    "mavrik-engine": ("LGPL-2.1-or-later", "this repository's build files, build record and Epic stand-in "
+                      "(share/mavrik/EpicGamesLauncher.exe, built from tools/epicstandin.c)"),
     "licences": ("(the licence texts themselves)", "this folder"),
     # The Steam bridge's own archive (licences.py bridge), never the engine.
     "lsteamclient": ("Steamworks SDK License (Valve's, a contract: see lsteamclient/LICENSE)",

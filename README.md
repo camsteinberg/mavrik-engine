@@ -171,6 +171,9 @@ repository's issues, and removes CrossOver's names from the places a player coul
   designers (Ascender, Steve Matteson, Red Hat). Proton, whose Windows font names 0017 follows and
   whose 32-bit compiler flags (`i386_CFLAGS`) `build-wine.sh` uses.
 - The media component's script started as Mavrik's own `make-media-component.sh`.
+- [heroic-epic-integration](https://github.com/BananaWorks07/heroic-epic-integration) (Etaash Mathamsetty,
+  MIT) and Highball, whose stand-ins for the Epic Games Launcher showed the idea behind `tools/epicstandin.c`.
+  Nothing is copied.
 
 ## Licence
 
