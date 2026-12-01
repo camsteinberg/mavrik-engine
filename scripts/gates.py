@@ -1214,7 +1214,9 @@ IDENTITY_ALLOWED = [
     ("*", r"(?i)[;\s]*crossover hack(, bug \d+|: [\w %,.:-]+)", "CrossOver's log lines and comments"),
     ("*", r"(?i)(trying |no|[._$a-z]*)?crossoverfallbac(k)?( return(ed|ing) %\w+|=%s|, verb=%s)?",
      "shell32's internal fallback: its function, trace and registry value names"),
-    ("lib/wine/x86_64-unix/ntdll.so", r"\\Registry\\User\\[\w-]+\\Software\\CrossOver\\(SuppressAltLoader|UseAltLoader)",
+    # The leading backslash is optional: the scan also reads each UTF-16 text one byte off, and that reading loses the
+    # first character when the byte before the text is not zero (revision 14's ntdll.so has 0xff there).
+    ("lib/wine/x86_64-unix/ntdll.so", r"\\?Registry\\User\\[\w-]+\\Software\\CrossOver\\(SuppressAltLoader|UseAltLoader)",
      "registry keys ntdll reads only for CrossOver's alternative loader (CX_ALT_LOADER_SOCKET)"),
     ("share/wine/fonts/*", r"http://www\.codeweavers\.com",
      "the vendor address in the name table of Wine's own symbol font, as upstream Wine ships it"),
