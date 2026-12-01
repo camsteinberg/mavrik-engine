@@ -61,6 +61,7 @@ DXMT's patches are in [`../dxmt/patches/`](../dxmt/patches/). Since revision 8 t
 | `0051-ntdll-crash-on-faults-in-foreign-threads.patch` | [highball-engine](https://github.com/gauthierpiarrette/highball-engine) `patches/0028` at ce8c7de2 (cyber-prinzesse, Andrii Rozhanskyi), unchanged | A fault on a thread Wine did not create (Apple's Metal and D3DMetal workers) re-entered Wine's signal handler forever, so the game froze with no crash report (GravityMark on D3DMetal). On a thread with no TEB the handler now gives the signal back to macOS, and the process crashes with a report that names the fault. Threads Wine made are unchanged. |
 | `0052-concrt140-msvcp90-concurrent-vector-from-upstream.patch` | [highball-engine](https://github.com/gauthierpiarrette/highball-engine) `patches/0029` at ce8c7de2 (Gauthier Piarrette); upstream Wine de43f54 and d5c7ea9 (Piotr Caban, Wine 11.8), unchanged | concrt140's concurrent_vector placed segments eight times too far and could hand out an address inside a segment still being allocated, so Forza Horizon 6 crashed in its first minute. Remove when the pinned CrossOver sources carry these commits. |
 | `0053-ntdll-dualstack-ipv4-options.patch` | [highball-engine](https://github.com/gauthierpiarrette/highball-engine) `patches/0034` at ce8c7de2 (prsloan), unchanged | macOS refuses every IPv4 option on an IPv6 socket, where Windows applies it to the socket's IPv4 traffic, so a game that sets IP_TTL or IP_DONTFRAGMENT on its dual-stack UDP socket saw an error and closed it (Forza Horizon 6 never joined an online session). When macOS refuses one of four such options, its IPv6 counterpart is set or read instead, which macOS applies to the IPv4-mapped traffic too. |
+| `0054-ws2_32-sio-udp-netreset-from-upstream.patch` | [highball-engine](https://github.com/gauthierpiarrette/highball-engine) `patches/0035` at ce8c7de2 (prsloan); upstream Wine 19d5fbd (Mikhail Zhadanov, Wine 11.19), without its tests, unchanged | WSAIoctl failed SIO_UDP_NETRESET, which Forza Horizon 6 sets on its game socket with 0053's options before matchmaking; it is now accepted like SIO_UDP_CONNRESET. Remove when the pinned CrossOver sources carry it. |
 
 ## Checked and not needed
 
@@ -82,4 +83,8 @@ DXMT's patches are in [`../dxmt/patches/`](../dxmt/patches/). Since revision 8 t
   upstream's period fix, which 0009 carries, and sets the same buffer); 0023 (a spatial mixer for
   surround beds: upstream Wine's own mixer, carried as 0049, mixes surround down in the same stream
   code); 0025 (a thread pool I/O race: not yet run in the game it was made
-  for, nor reviewed upstream; updated 2026-10-19 and still not run in its game at e497c41d16). 0001, 0002 and 0014 are this series' 0001, 0002 and 0010.
+  for, nor reviewed upstream; updated 2026-10-19 and still not run in its game at e497c41d16). Read again at
+  ce8c7de2, 2026-11-30, for revision 14: 0030 (D3DKMTSetProcessSchedulingPriorityClass for Windows Steam's client
+  service, which Mavrik does not run) and 0031 (a per-game switch off the fiber mirror for Diablo II: Resurrected,
+  to take when that game needs it). 0001, 0002, 0006, 0014, 0028, 0029, 0034 and 0035 are this series' 0001,
+  0002, 0045, 0010 and 0051 to 0054.
