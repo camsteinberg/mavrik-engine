@@ -130,9 +130,10 @@ repository's issues, and removes CrossOver's names from the places a player coul
 
 - CodeWeavers, for CrossOver and for publishing its Wine sources, and the Wine project.
 - [highball-engine](https://github.com/gauthierpiarrette/highball-engine) (LGPL-2.1-or-later): the
-  closest recipe to this one. Patches 0001, 0002, 0010 (its MSync fix) and 0018 to 0033 come from it unchanged, with
-  the authors named in each one's header (Gauthier Piarrette, athei, Tx, Paul Gofman and Proton's developers, and
-  MacPorts' game-porting-toolkit port for 0018), and the build follows
+  closest recipe to this one. Patches 0001, 0002, 0010 (its MSync fix), 0018 to 0033, 0045 and 0051 to 0054 come
+  from it unchanged, with the authors named in each one's header (Gauthier Piarrette, athei, Tx, Paul Gofman and
+  Proton's developers, cyber-prinzesse for 0051, prsloan for 0053 and 0054, and MacPorts' game-porting-toolkit port
+  for 0018), and the build follows
   its shape (pinned CrossOver sources, an Intel runner, mingw-w64 gcc, Mono and Gecko unpacked).
 - [winecx-gptk](https://github.com/frankea/winecx-gptk), whose list of build gates showed which
   checks a shipped engine needs. Nothing is copied from it.
@@ -144,10 +145,12 @@ repository's issues, and removes CrossOver's names from the places a player coul
 - Chromium, Firefox and WebKit, whose way of naming a process in the Dock patch 0006 follows.
 - VLC, whose handling of the camera housing (a black window, the picture below the safe area) patch 0040
   follows.
-- Wine's developers, whose commits patches 0009, 0011, 0012 and 0025 carry unchanged (Zhiyi Zhang's Core
-  Audio period fix and Giovanni Mascellani's guard; Esme Povirk's Wine Mono updates; Alexandre Julliard's
-  FAudio imports and Alex Henrie's FAudio fix; Paul Gofman's GetIntegratedDisplaySize), and Paul Gofman's
-  Proton work in 0021 and 0031.
+- Wine's developers, whose commits patches 0009, 0011, 0012, 0025, 0046, 0047, 0050, 0052 and 0054 carry
+  unchanged and 0048 and 0049 carry hand-merged (Zhiyi Zhang's Core Audio period fix, Dock restore and surround
+  mix-down, and Giovanni Mascellani's guard; Esme Povirk's Wine Mono updates; Alexandre Julliard's FAudio imports
+  and Alex Henrie's FAudio fix; Paul Gofman's GetIntegratedDisplaySize; Feifan He's clip reset; Tim Clem's display
+  change callback; Huw Davies's spatial audio period; Piotr Caban's concurrent_vector fixes; Mikhail Zhadanov's
+  SIO_UDP_NETRESET), and Paul Gofman's Proton work in 0021 and 0031.
 - DXVK, whose frame latency behaviour DXMT patches 0001 and 0002 follow.
 - yabai and the window managers whose work on Mission Control detection informed patch 0015. Nothing is
   copied.
