@@ -11,7 +11,7 @@ can be changed or withdrawn alone.
 
 ## What it builds from
 
-- **Proton** (ValveSoftware/Proton, `proton_11.0` at 5b89db9, 2026-09-04): `lsteamclient/`,
+- **Proton** (ValveSoftware/Proton, tag `proton-11.0-3` at e78e123, 2026-11-20): `lsteamclient/`,
   `steam_helper/`, `LICENSE` and `LICENSE.proton` only. Pinned in [`inputs.json`](inputs.json) by
   the commit, the tarball's size and sha256, and a digest of the unpacked tree. GitHub makes a
   commit's tarball when asked, and its compression can change, so the tree digest is what pins the

@@ -2,20 +2,20 @@
  "comment": "The Steam bridge's own inputs, pinned like the engine's (scripts/fetch.py reads this file the same way). A release build refuses any entry whose size or sha256 is null; a test build downloads it, prints the values to pin and goes on. proton.py checks the unpacked tree against tree_sha256 either way, so what is built is pinned even before the tarball's own values are.",
  "bridge": {
   "name": "mavrik-steam-bridge",
-  "revision": 1,
-  "engine": "built and gated against the engine scripts/build.sh made in the same work folder (cx26.3.0-r13: patch 0004 is the loader half of the bridge; 0007 to 0044 touch none of the bridge's files, and the bridge links that engine's ntdll.so, which 0007, 0018 to 0024, 0033 and 0037 change)"
+  "revision": 2,
+  "engine": "built and gated against the engine scripts/build.sh made in the same work folder (cx26.3.0-r14: patch 0004 is the loader half of the bridge; 0007 to 0045 touch none of the bridge's files, and the bridge links that engine's ntdll.so, which 0007, 0018 to 0024, 0033 and 0037 change)"
  },
  "inputs": {
   "proton-source": {
    "role": "source",
    "component": "lsteamclient",
-   "version": "proton_11.0 at 5b89db9 (2026-09-04)",
-   "commit": "5b89db940e0ebe3a137a6009a3589232fe084c09",
-   "url": "https://api.github.com/repos/ValveSoftware/Proton/tarball/5b89db940e0ebe3a137a6009a3589232fe084c09",
-   "size": 93581284,
-   "sha256": "f0c4af459b21f7de5f2683b7397511c4efebf0066cff9f431727599b04386099",
+   "version": "proton-11.0-3 at e78e123 (2026-11-20)",
+   "commit": "e78e12322b45bb31e95420a98d41e9aa13c2c07f",
+   "url": "https://api.github.com/repos/ValveSoftware/Proton/tarball/e78e12322b45bb31e95420a98d41e9aa13c2c07f",
+   "size": 121402705,
+   "sha256": "7f63db7878dc3ab19e06f9407547d64e4b16851eaa08daae5ebfe4d82c2c90db",
    "members": ["lsteamclient", "steam_helper", "LICENSE", "LICENSE.proton"],
-   "tree_sha256": "813b6a38670f4aa4a73b78dc2d5a98c0c2caea65c064bfcbb722e7a820950cd1",
+   "tree_sha256": "b87d8fb7d1b82c741bccb1464c4f727e5f0d8251f39d98e73b63a318abcbc559",
    "tree_files": 3137,
    "licence": "lsteamclient/: the Steamworks SDK licence (lsteamclient/LICENSE); steam_helper/: BSD-3-Clause (LICENSE.proton)",
    "note": "Valve's Proton without its submodules. Only the members are unpacked. tree_sha256 was computed from git's objects for this commit (git archive), with proton.py digest; GitHub's tarball of the same commit must unpack to it."
