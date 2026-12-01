@@ -117,6 +117,16 @@ The gates:
                 its file name, the probe loads the stand-in; named by file name, or by the end of its path in
                 capitals, it loads the engine's own; named, started by an unnamed program, the engine's; unnamed,
                 started by a named program, the stand-in
+  epicstandin   the Epic stand-in, with the display driver off: share/mavrik/EpicGamesLauncher.exe (build-info.json's
+                layout names it) is a 64-bit console program that imports only kernel32. Started by Wine from a
+                folder of the gate's own, with tools/epicprobe.c and arguments with spaces, quotes, a backslash
+                before a quote and an empty one, the probe gets exactly those arguments, its parent is
+                EpicGamesLauncher.exe, its working folder is the caller's, a variable set for Wine reaches it, and its
+                exit code comes back through the stand-in. Started by a Windows program with a hand-made command line
+                (doubled spaces, a tab, quotes inside a word, a trailing space), in another folder, the probe's command
+                line is the stand-in's own after its name and the spaces after it, character for character, and an
+                exit code past 255 comes back whole. A program that does not exist, and no program at all, each end
+                the stand-in with a non-zero exit code and a line on standard error saying why
 
 A gate returns PASS, FAIL or, for d3d11, d2d and dockname only, SKIP with its reason.
 
@@ -148,7 +158,7 @@ import tempfile
 import time
 import unicodedata
 
-from assemble import (GAME_MODE_KEYS, LOADER_BUNDLE, LOADER_BUNDLE_EXE, LOADER_BUNDLE_NO_GAME_MODE,
+from assemble import (EPIC_STANDIN, GAME_MODE_KEYS, LOADER_BUNDLE, LOADER_BUNDLE_EXE, LOADER_BUNDLE_NO_GAME_MODE,
                       LOADER_BUNDLE_NO_GAME_MODE_EXE, NOT_CARRIED, OPENED_BY, loader_bundle_plist,
                       sha256 as sha256_file)
 
@@ -727,12 +737,13 @@ def syspolicyd_crashes(since):
 PROMPT_MARKERS = ("Got URL", "mono runtime not found")
 
 
-def run_watched(cmd, env, log, timeout):
-    """Runs a Wine command with its output added to log, and stops it at the first download prompt.
-    Returns (the prompt's marker or None, the exit code or None if it did not finish in time, its output)."""
+def run_watched(cmd, env, log, timeout, cwd=None):
+    """Runs a Wine command (in the folder cwd, when given) with its output added to log, and stops it at the first
+    download prompt. Returns (the prompt's marker or None, the exit code or None if it did not finish in time, its
+    output)."""
     mark = os.path.getsize(log) if os.path.exists(log) else 0
     with open(log, "a") as f:
-        proc = subprocess.Popen(cmd, env=env, stdout=f, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen(cmd, env=env, stdout=f, stderr=subprocess.STDOUT, cwd=cwd)
     deadline = time.time() + timeout
     while True:
         with open(log, errors="replace") as f:
@@ -2077,13 +2088,170 @@ def gate_prependskip(engine, ctx):
     return not problems, "d3d11.dll loaded: " + "; ".join(seen), problems
 
 
+# ---------------------------------------------------------------- epicstandin
+
+# Arguments the gate gives the probe through Wine's own command line (Wine quotes each one as Windows programs
+# expect): a word with a space, quotes, a backslash before a closing quote, an empty one, and accents and CJK.
+EPIC_UNIX_ARGS = ["37", "two words", 'say "hi"', "back\\ slash\\", "", "Gâte 名前"]
+# A command line a Windows program gives the stand-in, made by hand (format with the stand-in's and the probe's DOS
+# paths): doubled spaces, a tab, quotes inside a word, an escaped quote, a trailing space. CommandLineToArgvW splits
+# the part after the probe's name into EPIC_LINE_ARGS.
+EPIC_LINE = '"{standin}"  \t"{probe}"  300 "two  words"\tx"y z"w "say \\"hi\\"" "back\\ slash\\\\" ""  tail '
+EPIC_LINE_ARGS = ["300", "two  words", "xy zw", 'say "hi"', "back\\ slash\\", "", "tail"]
+EPIC_PARENT = "EpicGamesLauncher.exe"
+
+
+def dos_path(path):
+    return "Z:" + path.replace("/", "\\")
+
+
+def epic_report(path):
+    """The probe's report: {"cmdline", "args", "parent", "cwd", "env", "done", "start"} (lists for args and start)."""
+    got = {"args": [], "start": []}
+    if not os.path.exists(path):
+        return got
+    for line in open(path, encoding="utf-8", errors="replace").read().split("\n"):
+        kind, _, rest = line.partition("\t")
+        if kind == "arg":
+            got["args"].append(rest.partition("\t")[2])
+        elif kind == "start":
+            got["start"].append(rest)
+        elif kind:
+            got[kind] = rest
+    return got
+
+
+def epic_static_problems(engine):
+    """The stand-in's place and shape: the file build-info.json's layout names, a 64-bit console program whose only
+    import is kernel32."""
+    problems = []
+    try:
+        layout = json.load(open(os.path.join(engine, "build-info.json"))).get("layout", {})
+    except (OSError, ValueError) as e:
+        return [f"build-info.json cannot be read: {e}"]
+    if layout.get("epic_standin") != EPIC_STANDIN:
+        problems.append(f"build-info.json's layout names {layout.get('epic_standin')!r} as epic_standin, not {EPIC_STANDIN}")
+    path = os.path.join(engine, EPIC_STANDIN)
+    if not os.path.isfile(path):
+        return problems + [f"{EPIC_STANDIN} is not in the engine"]
+    machine, magic = pe_machine(path)
+    if (machine, magic) != (0x8664, 0x20b):
+        problems.append(f"{EPIC_STANDIN} is not a 64-bit Windows program (machine {machine}, magic {magic})")
+    text = out(["x86_64-w64-mingw32-objdump", "-p", path]).stdout
+    if not re.search(r"^Subsystem\s+00000003\b", text, re.M):
+        problems.append(f"{EPIC_STANDIN} is not a console program")
+    dlls = re.findall(r"DLL Name: (\S+)", text)
+    if [d.lower() for d in dlls] != ["kernel32.dll"]:
+        problems.append(f"{EPIC_STANDIN} imports from {dlls}, not kernel32.dll alone")
+    return problems
+
+
+def epicstandin_check(engine, ctx, standin=None, timeout=900):
+    """The Epic stand-in, with the display driver off, in a fresh prefix: standin (by default the engine's own) starts
+    tools/epicprobe.c from Wine's command line and from a Windows program's hand-made one, and fails with a message on a
+    program that does not exist and on none. Returns (problems, what was seen)."""
+    standin = standin or os.path.join(engine, EPIC_STANDIN)
+    probe = compile_pe_tool(ctx["work"], "epicprobe", "64", ["shell32"], ["-municode"])
+    home = os.path.realpath(tempfile.mkdtemp(prefix="epicstandin-"))  # Wine reports the working folder resolved
+    tag = os.urandom(2).hex()
+    folder = os.path.join(home, f"gate epic {tag}")
+    probe_copy = os.path.join(folder, f"gate-epic-probe-{tag}.exe")
+    starter = os.path.join(folder, f"gate-epic-start-{tag}.exe")
+    cwd_a, cwd_b = os.path.join(home, f"work {tag}"), os.path.join(home, f"other work {tag}")
+    value = f"gate value {tag} é"
+    wine = os.path.join(engine, "bin", "wine")
+    env = dict(wine_env(engine, home), WINEDEBUG="-all", GATE_EPIC_ENV=value)
+    log = os.path.join(home, "epicstandin.log")
+    problems, seen = [], []
+
+    def report_problems(case, got, args, cwd, parent=EPIC_PARENT):
+        found = []
+        if "done" not in got:
+            return [f"{case}: the probe did not report (its report: {got})"]
+        if got["args"] != args:
+            found.append(f"{case}: the program got the arguments {got['args']}, not {args}")
+        if got.get("parent") != parent:
+            found.append(f"{case}: the program's parent is {got.get('parent')}, not {parent}")
+        if got.get("cwd", "").rstrip("\\").lower() != dos_path(cwd).lower():
+            found.append(f"{case}: the program's working folder is {got.get('cwd')}, not the caller's {dos_path(cwd)}")
+        if got.get("env") != value:
+            found.append(f"{case}: GATE_EPIC_ENV is {got.get('env')!r} in the program, not the caller's {value!r}")
+        return found
+
+    try:
+        problems += boot_prefix(engine, env, log, timeout)
+        if not problems:
+            for d in (folder, cwd_a, cwd_b):
+                os.makedirs(d)
+            shutil.copyfile(probe, probe_copy)
+            shutil.copyfile(probe, starter)
+
+            # From Wine's command line, as a launcher starts it.
+            case = "started by Wine"
+            out_a = os.path.join(home, "report-a.txt")
+            prompt, code, text = run_watched([wine, standin, dos_path(probe_copy)] + EPIC_UNIX_ARGS,
+                                             dict(env, GATE_EPIC_OUT=dos_path(out_a)), log, 180, cwd=cwd_a)
+            found = report_problems(case, epic_report(out_a), EPIC_UNIX_ARGS, cwd_a)
+            if code != 37:
+                found.append(f"{case}: the stand-in ended with exit code {code}, not the program's 37")
+            problems += found
+            if not found:
+                seen.append(f"{case}: {len(EPIC_UNIX_ARGS)} arguments exact, parent {EPIC_PARENT}, the caller's folder "
+                            "and environment, exit code 37")
+
+            # From a Windows program, with a command line made by hand.
+            case = "started by a Windows program"
+            out_b = os.path.join(home, "report-b.txt")
+            line = EPIC_LINE.format(standin=dos_path(standin), probe=dos_path(probe_copy))
+            want = line[line.index('"', line.index('"', 1) + 1):]
+            prompt, code, text = run_watched([wine, starter, "start"],
+                                             dict(env, GATE_EPIC_OUT=dos_path(out_b), GATE_EPIC_LINE=line,
+                                                  GATE_EPIC_CWD=dos_path(cwd_b)), log, 180, cwd=cwd_a)
+            got = epic_report(out_b)
+            found = report_problems(case, got, EPIC_LINE_ARGS, cwd_b)
+            if "done" in got and got.get("cmdline") != want:
+                found.append(f"{case}: the program's command line is {got.get('cmdline')!r}, not the stand-in's own "
+                             f"after its name, {want!r}")
+            if got["start"] != ["exit\t300"]:
+                found.append(f"{case}: the starter saw {got['start'] or 'nothing'}, not the program's exit code 300")
+            problems += found
+            if not found:
+                seen.append(f"{case}: the command line exact, parent {EPIC_PARENT}, the caller's folder, exit code 300")
+
+            # A program that does not exist, and no program.
+            for case, args, says in (("a program that does not exist", [dos_path(os.path.join(folder, f"none-{tag}.exe"))],
+                                      "EpicGamesLauncher stand-in: cannot start "),
+                                     ("no program", [], "EpicGamesLauncher stand-in: no program to start")):
+                prompt, code, text = run_watched([wine, standin] + args, env, log, 120, cwd=cwd_a)
+                if code in (0, None) or says not in text:
+                    problems.append(f"{case}: the stand-in ended with exit code {code}"
+                                    f"{', timed out' if code is None else ''} and {'said' if says in text else 'did not say'} "
+                                    f"{says!r}")
+                else:
+                    seen.append(f"{case}: exit code {code}, says why")
+    finally:
+        problems += end_prefix(engine, env)
+        if os.path.exists(log):
+            shutil.copy(log, os.path.join(tempfile.gettempdir(), "mavrik-epicstandin-last.log"))
+        shutil.rmtree(home, ignore_errors=True)
+    return problems, seen
+
+
+def gate_epicstandin(engine, ctx):
+    problems = epic_static_problems(engine)
+    seen = []
+    if not problems:
+        problems, seen = epicstandin_check(engine, ctx)
+    return not problems, f"{EPIC_STANDIN}: " + "; ".join(seen), problems
+
+
 GATES = [("relocatable", gate_relocatable), ("dlopen", gate_dlopen), ("pe32", gate_pe32),
          ("winemac", gate_winemac), ("addons", gate_addons), ("wine", gate_wine), ("fonts", gate_fonts),
          ("media", gate_media), ("licences", gate_licences), ("nogpl", gate_nogpl),
          ("identity", gate_identity), ("buildpaths", gate_buildpaths), ("dxmt", gate_dxmt), ("d3d11", gate_d3d11),
          ("d2d", gate_d2d), ("playback", gate_playback), ("steamredirect", gate_steamredirect),
          ("dockname", gate_dockname), ("controllers", gate_controllers), ("gamemode", gate_gamemode),
-         ("cmdline", gate_cmdline), ("prependskip", gate_prependskip)]
+         ("cmdline", gate_cmdline), ("prependskip", gate_prependskip), ("epicstandin", gate_epicstandin)]
 
 
 # ---------------------------------------------------------------- running

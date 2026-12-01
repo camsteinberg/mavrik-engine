@@ -116,6 +116,63 @@ def launcher_rows(results, engine, ctx):
          "^" + re.escape(other) + r": d3d11\.dll is standin \(it exports d2dprobe_standin\), engine wanted")
 
 
+# A stand-in that splits its command line into arguments and joins them again, quoting the ones with a space, as a
+# stand-in written in the usual way does. Everything else is as the real one: the caller's folder and environment,
+# the exit code back, and the same messages when it cannot start a program or has none.
+REJOINING_STANDIN_C = r"""#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+int wmain(int argc, wchar_t **argv)
+{
+    static wchar_t cmd[32768];
+    STARTUPINFOW si = {sizeof(si)};
+    PROCESS_INFORMATION pi;
+    DWORD code = 1;
+    int i;
+    if (argc < 2) { fwprintf(stderr, L"EpicGamesLauncher stand-in: no program to start\n"); return 1; }
+    for (i = 1; i < argc; i++)
+    {
+        int quote = wcschr(argv[i], L' ') != NULL;
+        if (i > 1) wcscat(cmd, L" ");
+        if (quote) wcscat(cmd, L"\"");
+        wcscat(cmd, argv[i]);
+        if (quote) wcscat(cmd, L"\"");
+    }
+    if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+    {
+        fwprintf(stderr, L"EpicGamesLauncher stand-in: cannot start %ls (error %lu)\n", cmd, GetLastError());
+        return 1;
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    GetExitCodeProcess(pi.hProcess, &code);
+    return (int)code;
+}
+"""
+
+
+def epicstandin_rows(results, engine, ctx, tmp):
+    """The epicstandin gate's rows, each with a stand-in of its own in front of the engine's probe."""
+    # A stand-in that rebuilds its command line from its arguments: the program gets other arguments and another
+    # command line than the stand-in was given.
+    folder = os.path.join(tmp, "epicstandin")
+    os.makedirs(folder, exist_ok=True)
+    rejoining = os.path.join(folder, "rejoining", "EpicGamesLauncher.exe")
+    os.makedirs(os.path.dirname(rejoining))
+    src = os.path.join(folder, "rejoining.c")
+    open(src, "w").write(REJOINING_STANDIN_C)
+    subprocess.run([G.PE_COMPILERS["64"], "-O1", "-s", "-municode", "-o", rejoining, src], check=True)
+    case(results, "epicstandin", "a stand-in that splits its command line and joins the arguments again",
+         G.epicstandin_check(engine, ctx, standin=rejoining)[0],
+         r"^started by (Wine|a Windows program): the program( got the arguments|'s command line is) ")
+    # The engine's own stand-in under another file name: the program's parent is not EpicGamesLauncher.exe.
+    renamed = os.path.join(folder, "EpicGamesLauncher2.exe")
+    shutil.copyfile(os.path.join(engine, G.EPIC_STANDIN), renamed)
+    case(results, "epicstandin", "the engine's stand-in copied as EpicGamesLauncher2.exe",
+         G.epicstandin_check(engine, ctx, standin=renamed)[0],
+         r"^started by (Wine|a Windows program): the program's parent is EpicGamesLauncher2\.exe, not EpicGamesLauncher\.exe$")
+
+
 def run(engine, work):
     global START
     START = time.time()
@@ -575,6 +632,7 @@ def run(engine, work):
                 "with CrossOver's link condition, and one with its hard link", "not in a login (Aqua) session")
 
     launcher_rows(results, engine, ctx)
+    epicstandin_rows(results, engine, ctx, tmp)
 
     # The engine clones Wine ran from go only now: macOS's syspolicyd checks each new program while it
     # runs, and crashes when the file is gone before it gets to it (it crashed on such files from

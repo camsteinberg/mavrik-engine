@@ -117,6 +117,20 @@ property the case breaks):
   capitals, it loads the engine's own; named and started by an unnamed program, the engine's; unnamed and started by
   a named program, the stand-in.
 
+- **epicstandin**: the Epic stand-in, with no display. `share/mavrik/EpicGamesLauncher.exe`, which
+  `build-info.json`'s `layout.epic_standin` names, is a 64-bit console program whose only import is kernel32. Started by
+  Wine from a folder of the gate's own, in front of [`tools/epicprobe.c`](../tools/epicprobe.c) and arguments with a
+  space, quotes, a backslash before a quote, an empty one and CJK characters, the probe gets exactly those arguments,
+  its parent is `EpicGamesLauncher.exe`, its working folder is the caller's, a variable set for Wine reaches it, and
+  the stand-in ends with the probe's exit code. Started by a Windows program with a command line made by hand (doubled
+  spaces, a tab, quotes inside a word, a trailing space), in another folder, the probe's command line is the
+  stand-in's own after its name and the spaces after it, character for character, and the exit code 300 comes back
+  whole. A program that does not exist, and no program at all, each end the stand-in with a non-zero exit code and a
+  line on standard error saying why.
+
 The self-test rows of these three: cmdline with no value set (the named program and its child see nothing); d2d with
 the stand-in `d3d11.dll` in front, as a launcher puts D3DMetal's (Direct2D's device aborts or never draws); prependskip
-with a list that names only another program (the probe keeps the stand-in).
+with a list that names only another program (the probe keeps the stand-in). The epicstandin gate has two rows: a
+stand-in that splits its command line into arguments and joins them again, quoting the ones with a space (the probe gets
+other arguments and another command line), and the engine's stand-in copied as `EpicGamesLauncher2.exe` (the probe's
+parent has the wrong name).
