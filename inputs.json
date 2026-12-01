@@ -243,19 +243,19 @@
     "gstreamer-runtime": {
       "role": "runtime",
       "component": "media",
-      "version": "1.28.8",
-      "url": "https://gstreamer.freedesktop.org/data/pkg/osx/1.28.8/gstreamer-1.0-1.28.8-universal.pkg",
-      "size": 156581817,
-      "sha256": "d371ab04a7632713626836c2fc234e863cc98484c74c473eba99b0fbd9b3a3fe",
+      "version": "1.28.9",
+      "url": "https://gstreamer.freedesktop.org/data/pkg/osx/1.28.9/gstreamer-1.0-1.28.9-universal.pkg",
+      "size": 157001006,
+      "sha256": "05d27c8e9b4374bbcf1788cf1604bb4b1a4bdcbdc13bc37b67d3a225c8aa86a6",
       "licence": "LGPL parts only are taken"
     },
     "gstreamer-devel": {
       "role": "build",
       "component": "media",
-      "version": "1.28.8",
-      "url": "https://gstreamer.freedesktop.org/data/pkg/osx/1.28.8/gstreamer-1.0-devel-1.28.8-universal.pkg",
-      "size": 808552628,
-      "sha256": "e6d380bc17be7eccf13e0154567d4718fc9321da822408c7ca0cd808b3d4a3f7",
+      "version": "1.28.9",
+      "url": "https://gstreamer.freedesktop.org/data/pkg/osx/1.28.9/gstreamer-1.0-devel-1.28.9-universal.pkg",
+      "size": 812790944,
+      "sha256": "54e27ccc9af096f7f12cff32b6111b7f1b867d968cb8888e80719ad46a97c777",
       "licence": "headers for the build only"
     },
     "gmp": {
@@ -322,7 +322,7 @@
       "size": 1117057,
       "sha256": "3c8919243707951cac0e3c39bbf28653bcaffc43c98ff16801a27350db8f0f21",
       "licence": "LGPL-2.1-only",
-      "note": "the source of the libmpg123 GStreamer 1.28.8 builds (cerbero's mpg123.recipe pins this sha256); its COPYING and AUTHORS are the media notices"
+      "note": "the source of the libmpg123 GStreamer 1.28.9 builds (cerbero's mpg123.recipe pins this sha256); its COPYING and AUTHORS are the media notices"
     },
     "ccache": {
       "role": "tool",
@@ -415,37 +415,37 @@
     },
     "gstreamer-copying": {
       "for": "media",
-      "url": "https://raw.githubusercontent.com/GStreamer/gstreamer/1.28.8/subprojects/gstreamer/COPYING",
+      "url": "https://raw.githubusercontent.com/GStreamer/gstreamer/1.28.9/subprojects/gstreamer/COPYING",
       "size": 26431,
       "sha256": "ad2eec519ebd4b5df86ea84dff24ae3bfa2edea846a703b58902dd221ae375db"
     },
     "gst-plugins-base-copying": {
       "for": "media",
-      "url": "https://raw.githubusercontent.com/GStreamer/gstreamer/1.28.8/subprojects/gst-plugins-base/COPYING",
+      "url": "https://raw.githubusercontent.com/GStreamer/gstreamer/1.28.9/subprojects/gst-plugins-base/COPYING",
       "size": 26431,
       "sha256": "ad2eec519ebd4b5df86ea84dff24ae3bfa2edea846a703b58902dd221ae375db"
     },
     "gst-plugins-good-copying": {
       "for": "media",
-      "url": "https://raw.githubusercontent.com/GStreamer/gstreamer/1.28.8/subprojects/gst-plugins-good/COPYING",
+      "url": "https://raw.githubusercontent.com/GStreamer/gstreamer/1.28.9/subprojects/gst-plugins-good/COPYING",
       "size": 26432,
       "sha256": "6095e9ffa777dd22839f7801aa845b31c9ed07f3d6bf8a26dc5d2dec8ccc0ef3"
     },
     "gst-plugins-bad-copying": {
       "for": "media",
-      "url": "https://raw.githubusercontent.com/GStreamer/gstreamer/1.28.8/subprojects/gst-plugins-bad/COPYING",
+      "url": "https://raw.githubusercontent.com/GStreamer/gstreamer/1.28.9/subprojects/gst-plugins-bad/COPYING",
       "size": 26530,
       "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
     },
     "gst-plugins-ugly-copying": {
       "for": "media",
-      "url": "https://raw.githubusercontent.com/GStreamer/gstreamer/1.28.8/subprojects/gst-plugins-ugly/COPYING",
+      "url": "https://raw.githubusercontent.com/GStreamer/gstreamer/1.28.9/subprojects/gst-plugins-ugly/COPYING",
       "size": 26432,
       "sha256": "6095e9ffa777dd22839f7801aa845b31c9ed07f3d6bf8a26dc5d2dec8ccc0ef3"
     },
     "gst-libav-copying": {
       "for": "media",
-      "url": "https://raw.githubusercontent.com/GStreamer/gstreamer/1.28.8/subprojects/gst-libav/COPYING",
+      "url": "https://raw.githubusercontent.com/GStreamer/gstreamer/1.28.9/subprojects/gst-libav/COPYING",
       "size": 26431,
       "sha256": "ad2eec519ebd4b5df86ea84dff24ae3bfa2edea846a703b58902dd221ae375db"
     },
@@ -604,51 +604,51 @@
     },
     "gstreamer-source": {
       "component": "media:gstreamer",
-      "version": "1.28.8",
-      "url": "https://gstreamer.freedesktop.org/src/gstreamer/gstreamer-1.28.8.tar.xz",
-      "size": 1965000,
-      "sha256": "baa8e86985ad6417cc0ad6e7b79ff2884c6779c8b1c7a6240e7121822c86e524",
-      "note": "the tarball cerbero 1.28.8 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
+      "version": "1.28.9",
+      "url": "https://gstreamer.freedesktop.org/src/gstreamer/gstreamer-1.28.9.tar.xz",
+      "size": 1971604,
+      "sha256": "6dbf744f583131a34845cc641e803843766a9ba80ce00378a9043fd6d8d5fb38",
+      "note": "the tarball cerbero 1.28.9 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
     },
     "gst-plugins-base-source": {
       "component": "media:gstreamer",
-      "version": "1.28.8",
-      "url": "https://gstreamer.freedesktop.org/src/gst-plugins-base/gst-plugins-base-1.28.8.tar.xz",
-      "size": 2566564,
-      "sha256": "ade70e3381fcbb024f1f20aa9ede9b5654aeed39d5bd70b1a98f53015e501117",
-      "note": "the tarball cerbero 1.28.8 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
+      "version": "1.28.9",
+      "url": "https://gstreamer.freedesktop.org/src/gst-plugins-base/gst-plugins-base-1.28.9.tar.xz",
+      "size": 2579548,
+      "sha256": "c1fda668b520e6aef763c0eb962c032c9fe52bce322e8b00c69b4e9e847bddc1",
+      "note": "the tarball cerbero 1.28.9 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
     },
     "gst-plugins-good-source": {
       "component": "media:gstreamer",
-      "version": "1.28.8",
-      "url": "https://gstreamer.freedesktop.org/src/gst-plugins-good/gst-plugins-good-1.28.8.tar.xz",
-      "size": 6014472,
-      "sha256": "a7670ed900d3d03be744d25c1873b239896e9a82ce6d17f8febc6fffbaee9521",
-      "note": "the tarball cerbero 1.28.8 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
+      "version": "1.28.9",
+      "url": "https://gstreamer.freedesktop.org/src/gst-plugins-good/gst-plugins-good-1.28.9.tar.xz",
+      "size": 6030788,
+      "sha256": "e518cd97483706a252e95e60312a22d23dec6f5e7673af6f5bde719c3a9ca7f4",
+      "note": "the tarball cerbero 1.28.9 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
     },
     "gst-plugins-bad-source": {
       "component": "media:gstreamer",
-      "version": "1.28.8",
-      "url": "https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-1.28.8.tar.xz",
-      "size": 8355328,
-      "sha256": "670d888bde8242579b0d8e91f60cf337aa7be20ca7c315ebfbdd6e5a9218d104",
-      "note": "the tarball cerbero 1.28.8 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
+      "version": "1.28.9",
+      "url": "https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-1.28.9.tar.xz",
+      "size": 8394184,
+      "sha256": "4a4e0b7bf84f868378c48f143a7ac3a98923b488a5b74f1a35ba46bc3c43f6b1",
+      "note": "the tarball cerbero 1.28.9 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
     },
     "gst-plugins-ugly-source": {
       "component": "media:gstreamer",
-      "version": "1.28.8",
-      "url": "https://gstreamer.freedesktop.org/src/gst-plugins-ugly/gst-plugins-ugly-1.28.8.tar.xz",
-      "size": 247988,
-      "sha256": "51ae53002e3bbe9ed0f2215020c5a248bf0ed41b9d9a2a4e102b8583fedab61c",
-      "note": "the tarball cerbero 1.28.8 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
+      "version": "1.28.9",
+      "url": "https://gstreamer.freedesktop.org/src/gst-plugins-ugly/gst-plugins-ugly-1.28.9.tar.xz",
+      "size": 251820,
+      "sha256": "550a52536962186f5488e06b5c08f31ae0f18400aee32a3385156d31cb4b1189",
+      "note": "the tarball cerbero 1.28.9 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
     },
     "gst-libav-source": {
       "component": "media:gstreamer",
-      "version": "1.28.8",
-      "url": "https://gstreamer.freedesktop.org/src/gst-libav/gst-libav-1.28.8.tar.xz",
-      "size": 224460,
-      "sha256": "98ad3d7f8932c495e268708903f1c3388d5f26a0db34727a9f861ee23b724177",
-      "note": "the tarball cerbero 1.28.8 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
+      "version": "1.28.9",
+      "url": "https://gstreamer.freedesktop.org/src/gst-libav/gst-libav-1.28.9.tar.xz",
+      "size": 228604,
+      "sha256": "4b3df21fa70972a80891d2298cf32c14a62c3db4483d545c7ac018230399186b",
+      "note": "the tarball cerbero 1.28.9 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
     },
     "glib-source": {
       "component": "media:glib",
@@ -656,7 +656,7 @@
       "url": "https://download.gnome.org/sources/glib/2.82/glib-2.82.4.tar.xz",
       "size": 5556896,
       "sha256": "37dd0877fe964cd15e9a2710b044a1830fb1bd93652a6d0cb6b8b2dff187c709",
-      "note": "the tarball cerbero 1.28.8 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
+      "note": "the tarball cerbero 1.28.9 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
     },
     "ffmpeg-source": {
       "component": "media:ffmpeg",
@@ -664,7 +664,7 @@
       "url": "https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz",
       "size": 11011364,
       "sha256": "40973d44970dbc83ef302b0609f2e74982be2d85916dd2ee7472d30678a7abe6",
-      "note": "the tarball cerbero 1.28.8 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
+      "note": "the tarball cerbero 1.28.9 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
     },
     "proxy-libintl-source": {
       "component": "media:proxy-libintl",
@@ -673,21 +673,21 @@
       "file": "proxy-libintl-0.5.tar.gz",
       "size": 13056,
       "sha256": "f7a1cbd7579baaf575c66f9d99fb6295e9b0684a28b095967cfda17857595303",
-      "note": "the tarball cerbero 1.28.8 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
+      "note": "the tarball cerbero 1.28.9 (GStreamer's build recipes) builds from; the sha256 is the one its recipe pins"
     },
     "cerbero-source": {
       "component": "media:cerbero",
-      "version": "1.28.8",
-      "url": "https://api.github.com/repos/GStreamer/cerbero/tarball/refs/tags/1.28.8",
-      "file": "cerbero-1.28.8.tar.gz",
-      "size": 2975792,
-      "sha256": "e7b41cd8ec01edc0df9ffef71f7a5c43ff2dffbcd61c0097f16cba1cee85373d",
+      "version": "1.28.9",
+      "url": "https://api.github.com/repos/GStreamer/cerbero/tarball/refs/tags/1.28.9",
+      "file": "cerbero-1.28.9.tar.gz",
+      "size": 2966922,
+      "sha256": "3146c8adfddc620f87b8021f37236363b082155e86f07c5a7bb3244c64116570",
       "note": "GStreamer's build recipes and the patches they apply to GStreamer, GLib, FFmpeg, proxy-libintl and mpg123 (GitHub's mirror of gitlab.freedesktop.org/gstreamer/cerbero)"
     }
   },
   "media_projects": {
     "gstreamer": {
-      "version": "1.28.8",
+      "version": "1.28.9",
       "licence": "LGPL-2.1-or-later",
       "texts": [
         "gstreamer-copying",
@@ -815,5 +815,5 @@
       "source": "https://github.com/xiph/opus/releases/tag/v1.5.2"
     }
   },
-  "media_projects_comment": "The projects inside GStreamer 1.28.8's official macOS build that the media component takes files from, with the versions GStreamer's build recipes (cerbero 1.28.8) name."
+  "media_projects_comment": "The projects inside GStreamer 1.28.9's official macOS build that the media component takes files from, with the versions GStreamer's build recipes (cerbero 1.28.9) name."
 }

@@ -66,7 +66,7 @@ Mavrik can fetch it; Mavrik is free, and Apple's licence allows non-commercial d
 - [DXMT](https://github.com/3Shain/dxmt) at main f0f9000034 (v0.81-rc.0), built from source with the two patches
   in [`dxmt/patches/`](dxmt/README.md): Direct3D 10 and 11 on Metal.
 - MoltenVK 1.4.2, for games that use Vulkan.
-- GStreamer 1.28.8 and FFmpeg 7.1 from GStreamer's macOS packages, LGPL parts only.
+- GStreamer 1.28.9 and FFmpeg 7.1 from GStreamer's macOS packages, LGPL parts only.
 - Wine Mono 11.3.0 and Wine Gecko 2.47.4, unpacked, so a new Wine prefix never downloads them.
 - GnuTLS, FreeType, and SDL3 with sdl2-compat, built here from their source releases.
 - The Liberation fonts 2.1.5.

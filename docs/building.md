@@ -110,7 +110,7 @@ results and the source of every LGPL and MPL part:
   repository's DXMT patches in the recipe, and the source
   of Wine's start-up code its `winemetal.dll` carries (winecrt0 and its headers, from 3Shain's Wine 8.16;
   `dxmt/README.md`);
-- for the media component, the exact tarballs GStreamer's build recipes (cerbero 1.28.8) built it
+- for the media component, the exact tarballs GStreamer's build recipes (cerbero 1.28.9) built it
   from (GStreamer and its plugin sets, GLib, FFmpeg, proxy-libintl and mpg123), with the sha256
   values cerbero pins, and cerbero itself, which holds the patches it applied.
 
