@@ -119,6 +119,10 @@ folder and macOS is used, and no file names the machine or the folders it was bu
   device ("unimplemented function D3D11.DLL.D3D11CoreCreateDevice"), and on D3DMetal's own Direct3D 11 device
   Direct2D cannot make a device context. A listed program gets DXMT's `d3d11`, `dxgi`, `d3d10core` and `nvapi64` and
   Wine's `d3d12`, as in a session without the prepend. `WINEDEBUG=+loaddll` logs each skip.
+- **A program's own start options**: the registry value `HKCU\Software\Wine\AppDefaults\<program>.exe\CommandLineAppend`
+  (a string) is appended, after a space, to the command line of every process created from a file of that name
+  (patch 0045, Highball's). It reaches a program that another program starts, such as a launcher's browser; the
+  program named on Wine's own command line is not created that way and never gets it.
 - **Fixes from Highball's engine** (patches 0019 to 0033, each with its own header): the fiber and
   error-code slots macOS shares with Windows code (fiber games, Unity's error codes), Unity and
   Unreal videos under DXMT, old modules no longer turning data execution prevention off for a whole
