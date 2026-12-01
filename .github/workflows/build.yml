@@ -35,9 +35,11 @@ env:
 
 jobs:
   build:
-    # Intel on purpose: the tree's Unix side is x86_64 only (its Metal layer class sits behind
-    # #if defined(__x86_64__)), as in CrossOver's own builds. It runs under Rosetta on Apple silicon.
-    runs-on: macos-15-intel
+    # The tree's Unix side is x86_64 only (its Metal layer class sits behind #if defined(__x86_64__)),
+    # as in CrossOver's own builds. GitHub's Intel images stop at Xcode 26.3, so the job runs on the
+    # Apple silicon image with the pinned Xcode, and every configure and make runs as x86_64 through
+    # Rosetta, as on an Apple silicon Mac. This job has not yet completed a run on this image.
+    runs-on: xcode-27
     timeout-minutes: 350
     outputs:
       name: ${{ steps.pack.outputs.name }}
@@ -51,12 +53,29 @@ jobs:
       - name: Toolchain (bison 3 and mingw-w64 gcc; the rest is on the runner or pinned)
         run: brew install -q bison mingw-w64
 
+      # The image's readme names neither, so each is installed only when it is missing.
+      - name: Rosetta, for the x86_64 configure and make steps
+        run: |
+          if ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sudo /usr/sbin/softwareupdate --install-rosetta --agree-to-license
+          fi
+          /usr/bin/arch -x86_64 /usr/bin/true
+
       # The pinned Xcode (inputs.json) for every later step, and Homebrew's bison first in PATH.
       - name: Select Xcode
         run: |
           . scripts/toolchain.sh inputs.json
           xcodebuild -version
           python3 scripts/buildinfo.py toolchain
+
+      # Xcode 27's Metal compiler is a separate download; DXMT's shaders need it.
+      - name: Metal Toolchain for the pinned Xcode
+        run: |
+          if ! xcrun metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun metal --version
+          xcodebuild -showComponent MetalToolchain
 
       # The keys include the toolchain's versions, so they come after it is installed and selected.
       - name: Cache keys

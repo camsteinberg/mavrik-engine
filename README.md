@@ -101,7 +101,7 @@ bash scripts/gates.sh WORK      # every gate, then the self-test
 bash scripts/pack.sh WORK       # the .tar.xz and its .sha256
 ```
 
-It needs Xcode 26.2 and, from Homebrew, bison, mingw-w64, cmake and pkg-config; on Apple silicon,
+It needs Xcode 27.2 with its Metal Toolchain and, from Homebrew, bison, mingw-w64, cmake and pkg-config; on Apple silicon,
 Rosetta too. [docs/building.md](docs/building.md) has the rest.
 
 ## More

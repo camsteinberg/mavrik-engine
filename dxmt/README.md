@@ -15,7 +15,7 @@ pinned in `inputs.json` by URL, size and SHA-256 and mirrored on this repository
   and rebuilt only when its pins, options or the toolchain change.
 - `dxmt-wine`: 3Shain's prebuilt Wine 8.16 (`v8.16-3shain`), the Wine DXMT's CI links against.
 - `meson` 1.10.0 and `ninja`, PyPI's wheels, in the build's own venv. Homebrew's mingw-w64 gcc compiles the
-  Windows side; the Xcode in `toolchain` (26.2) compiles the Unix side and DXMT's Metal shaders, where the CI
+  Windows side; the Xcode in `toolchain` (27.2, with its Metal Toolchain) compiles the Unix side and DXMT's Metal shaders, where the CI
   uses Xcode 16.1. The macOS target is the CI's 15.0.
 
 Each patch applies in order with no fuzz and no offset, or the build stops. DXMT's version string comes

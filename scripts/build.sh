@@ -1,7 +1,7 @@
 #!/bin/bash
 # build.sh WORK [--release]
 #
-# Builds Wine and its Unix libraries from the pinned inputs, in the same steps on GitHub's Intel
+# Builds Wine and its Unix libraries from the pinned inputs, in the same steps on GitHub's
 # runner and on a Mac (Intel, or Apple silicon through Rosetta):
 #   1. fetch.py      every input, checked against its pinned size and sha256, into WORK/downloads
 #   2. toolchain     the Xcode inputs.json pins (toolchain.sh), ccache from its pinned release into

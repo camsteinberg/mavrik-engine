@@ -10,13 +10,15 @@ bash scripts/gates.sh WORK      # every gate, then the self-test
 bash scripts/pack.sh WORK       # the .tar.xz and its .sha256
 ```
 
-- **On a Mac**: install Xcode 26.2, and with Homebrew bison, mingw-w64, cmake and pkg-config. Apple
-  silicon also needs Rosetta. `JOBS` sets make's parallel jobs. Without curl, set
+- **On a Mac**: install Xcode 27.2 and its Metal Toolchain (`xcodebuild -downloadComponent
+  MetalToolchain`), and with Homebrew bison, mingw-w64, cmake and pkg-config. Apple silicon also needs
+  Rosetta. `JOBS` sets make's parallel jobs. Without curl, set
   `FETCH_ARGS="--via gh --from DIR"`: files on GitHub then come through the GitHub CLI, and the rest
   from `DIR`, a folder of files downloaded by hand from the addresses in `inputs.json`. Every file is
   checked against its pin either way.
 - **On GitHub**: [`.github/workflows/build.yml`](../.github/workflows/build.yml) prepares GitHub's
-  `macos-15-intel` runner and calls the same four scripts. It is started by hand (Actions, build, Run
+  `xcode-27` runner (Apple silicon, so the x86_64 steps run through Rosetta) and calls the same four
+  scripts. It is started by hand (Actions, build, Run
   workflow) and uploads the engine, its checksum and the gate results as the run's artifact. It has
   never completed a run, so treat it as untested.
 
@@ -61,8 +63,8 @@ build refuses any input without a pinned hash.
   `make` runs as x86_64 through Rosetta, and the compilers are told `-arch x86_64`, so the build
   matches an Intel Mac's. The SDL3 and sdl2-compat CMake builds are the exception: CMake runs
   natively and compiles for x86_64.
-- The toolchain is part of the recipe. Every step uses the Xcode `inputs.json` pins (26.2, build
-  17C52; `scripts/toolchain.sh` selects it, and GitHub's runner has it at `/Applications/Xcode_26.2.app`),
+- The toolchain is part of the recipe. Every step uses the Xcode `inputs.json` pins (27.2, build
+  27B52; `scripts/toolchain.sh` selects it, and GitHub's runner has it at `/Applications/Xcode_27.2.app`),
   because the loader's SDK decides which AppKit behaviours a game's windows get. mingw-w64 gcc,
   bison, flex and CMake come from Homebrew; their versions are part of the cache keys and recorded
   in `build-info.json`, so engines built with different tools can be told apart.

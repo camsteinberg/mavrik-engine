@@ -18,7 +18,7 @@ property the case breaks):
   ([`tools/winelibs.c`](../tools/winelibs.c)), run in both halves, makes Wine's own code use GnuTLS
   (bcrypt and schannel), MoltenVK and FreeType, and load its GStreamer and FFmpeg modules. dyld
   lists what every Wine process loads: each library Wine opens by name must come from the engine,
-  and nothing may come from outside the engine and macOS. This matters on GitHub's Intel runner,
+  and nothing may come from outside the engine and macOS. This matters on an Intel Mac,
   where Homebrew's libraries sit in a folder dyld searches by default.
 - **fonts**: `wineboot --init` in a new Windows folder copies every font wine.inf names (patch 0017)
   into `C:\windows\Fonts`, each the same bytes as its source in `share/wine/fonts`, and a file
@@ -42,7 +42,7 @@ property the case breaks):
   view, 120 more under vsync at 50 or more a second with no presentation wait given up (DXMT patch
   0002), and a texture read back from the GPU. DXMT's `winemetal.so` and the Mac driver load from the
   engine. A machine with no Metal device cannot run DXMT, and the gate reports SKIP there, never
-  PASS. GitHub's Intel runners are virtual machines that may have none.
+  PASS. GitHub's runners are virtual machines that may have none.
 - **playback**: a small Windows program ([`tools/mediaprobe.c`](../tools/mediaprobe.c)) decodes a
   one-second movie ([`tools/media/sample.mp4`](../tools/media/), H.264 and AAC) in both halves, through
   Media Foundation and through the Windows Media reader, the two ways games play video. GStreamer's
