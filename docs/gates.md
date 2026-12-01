@@ -43,6 +43,12 @@ property the case breaks):
   0002), and a texture read back from the GPU. DXMT's `winemetal.so` and the Mac driver load from the
   engine. A machine with no Metal device cannot run DXMT, and the gate reports SKIP there, never
   PASS. GitHub's runners are virtual machines that may have none.
+- **d2d**: a small 64-bit Windows program ([`tools/d2dprobe.c`](../tools/d2dprobe.c)) draws with Direct2D, as a
+  launcher's window does, each mode in its own process: the `d3d11.dll` it loads is the engine's (DXMT's, which exports
+  `D3D11CoreCreateDevice`); `D3D10CreateDevice1` with BGRA support makes a device (the call Wine's d2d1 makes, through
+  DXMT's d3d10core); Direct2D on a Direct3D 11 device clears a texture red, and every pixel reads back red; and Direct2D
+  clears a visible window red. DXMT's `winemetal.so` and the Mac driver load from the engine. A machine with no Metal
+  device reports SKIP, as the d3d11 gate does.
 - **playback**: a small Windows program ([`tools/mediaprobe.c`](../tools/mediaprobe.c)) decodes a
   one-second movie ([`tools/media/sample.mp4`](../tools/media/), H.264 and AAC) in both halves, through
   Media Foundation and through the Windows Media reader, the two ways games play video. GStreamer's
@@ -98,3 +104,19 @@ property the case breaks):
   generations. Whether macOS then turns Game Mode on is
   not a gate (it needs a full-screen game in front); I read it from gamepolicyd's log by hand. One self-test row needs
   revision 11's `ntdll.so` (no switch), named in `SELFTEST_R11_NTDLL`.
+- **cmdline**: patch 0045, with no display. With `HKCU\Software\Wine\AppDefaults\<program>.exe\CommandLineAppend`
+  set to a switch of the run's own, a chain of copies of [`tools/cmdprobe.c`](../tools/cmdprobe.c) runs: an unnamed
+  starter, the named program, the named program again as its child, and a program of another name. The named program
+  and its child must each see the switch once, at the end of their command line, and the other name must not see it.
+  (Wine starts the first program of a command without `CreateProcess`, so the value never reaches it; the starter is
+  not checked.)
+- **prependskip**: patch 0055, with no display. A stand-in `d3d11.dll` (built from `tools/d2dprobe.c`, no Direct3D,
+  one export of its own, Wine's builtin signature) is put in front through `WINEDLLPATH_PREPEND`, and the d2d probe's
+  `stack` mode, under names of the run's own, reports which `d3d11.dll` it loaded. With no `MAVRIK_PREPEND_SKIP`, or a
+  list naming only part of its file name, it loads the stand-in; named by file name, or by the end of its path in
+  capitals, it loads the engine's own; named and started by an unnamed program, the engine's; unnamed and started by
+  a named program, the stand-in.
+
+The self-test rows of these three: cmdline with no value set (the named program and its child see nothing); d2d with
+the stand-in `d3d11.dll` in front, as a launcher puts D3DMetal's (Direct2D's device aborts or never draws); prependskip
+with a list that names only another program (the probe keeps the stand-in).

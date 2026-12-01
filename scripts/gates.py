@@ -54,6 +54,12 @@ The gates:
                 readback; winemetal.so and
                 winemac.so load from the engine. A machine with no Metal device (GitHub's Intel
                 runners are virtual machines without one) reports SKIP, never PASS
+  d2d           a 64-bit Windows program draws with Direct2D (tools/d2dprobe.c), each mode in its own process:
+                the d3d11.dll it loads is the engine's (DXMT's, which exports D3D11CoreCreateDevice);
+                D3D10CreateDevice1 with BGRA support makes a device (the call d2d1's factory makes, through DXMT's
+                d3d10core); Direct2D on a D3D11 device clears a texture red and every pixel reads back red; and
+                Direct2D clears a visible window red. winemetal.so and winemac.so load from the engine. A
+                machine with no Metal device reports SKIP, never PASS
   playback      a Windows program decodes a movie (H.264 and AAC in MP4) in both halves through Media
                 Foundation and through the Windows Media reader; GStreamer's plugins load from the
                 engine's lib/gstreamer-1.0, and nothing from outside the engine and macOS
@@ -101,11 +107,21 @@ The gates:
                 with the rest of the Unix environment (spawn_process passes the parent's Unix environment, not the
                 Windows one), so the grandchild's place proves the variable passes through two generations. What
                 the Dock and the window server show in each state is the dockname gate's check
+  cmdline       patch 0045, with the display driver off: with HKCU\\Software\\Wine\\AppDefaults\\<program>.exe
+                CommandLineAppend set to a switch, a chain of programs (tools/cmdprobe.c, copied under names of
+                the gate's own) shows that the named program and its child of the same name each get the switch
+                once at the end of their command line, and a program of another name gets none
+  prependskip   patch 0055, with the display driver off: a stand-in d3d11.dll (no Direct3D, one export of its own,
+                Wine's builtin signature) in front through WINEDLLPATH_PREPEND, and tools/d2dprobe.c's stack
+                mode under names of the gate's own: with no MAVRIK_PREPEND_SKIP, or a list that names only part of
+                its file name, the probe loads the stand-in; named by file name, or by the end of its path in
+                capitals, it loads the engine's own; named, started by an unnamed program, the engine's; unnamed,
+                started by a named program, the stand-in
 
-A gate returns PASS, FAIL or, for d3d11 and dockname only, SKIP with its reason.
+A gate returns PASS, FAIL or, for d3d11, d2d and dockname only, SKIP with its reason.
 
 Every Wine run has the Mac display driver off (Wine's null driver, as Mavrik makes and updates a prefix),
-so no window or prompt can reach the screen, except the d3d11 and dockname probes, which must draw;
+so no window or prompt can reach the screen, except the d3d11, d2d and dockname probes, which must draw;
 their prefixes are still made with it off. Every Wine step has a bound, and whatever a prefix started
 ends with its gate: wineserver -k with a bound, then SIGKILL to each of the prefix's processes still
 running, checked; a process left over fails the gate.
@@ -1872,12 +1888,202 @@ def gate_controllers(engine, ctx):
     return not problems, "selftest " + "; ".join(passed), problems
 
 
+# ---------------------------------------------------------------- cmdline, d2d and prependskip
+
+def boot_prefix(engine, env, log, timeout=900):
+    """Makes env's prefix (wineboot --init; env has the display driver off) with Play's ShowCrashDialog=0. Returns the
+    problems."""
+    wine = os.path.join(engine, "bin", "wine")
+    prompt, code, _ = run_watched([wine, "wineboot", "--init"], env, log, timeout)
+    if prompt or code != 0:
+        return [f"wineboot --init: {prompt or 'exit %s' % code}"]
+    no_crash_dialog(wine, env, log)
+    return settle(engine, env, "wineboot --init")
+
+
+def chain_lines(text):
+    """[(file name, command line)] of each cmdprobe in text, in the order they ran."""
+    return [tuple(l.split("\t", 2)[1:]) for l in text.splitlines() if l.startswith("cmdline\t") and l.count("\t") >= 2]
+
+
+def cmdline_check(engine, ctx, append=True, timeout=900):
+    """Patch 0045, with the display driver off: in a fresh prefix, HKCU\\Software\\Wine\\AppDefaults\\<named>.exe
+    CommandLineAppend holds a switch of this run's own (unless append is False), then a chain of tools/cmdprobe.c
+    copies runs: an unnamed starter, the named program, the named program again as its child, and a program of
+    another name as the last child. The named program and its child must each see the switch once at the end of their
+    command line, and the other name must not see it. (Wine starts the first program of a command without
+    CreateProcess, so the starter is not checked.) Returns (problems, what was seen)."""
+    probe = compile_pe_tool(ctx["work"], "cmdprobe", "64", [])
+    home = tempfile.mkdtemp(prefix="cmdline-")
+    tag = os.urandom(2).hex()
+    names = {role: f"gate-cmd-{role}-{tag}.exe" for role in ("start", "named", "other")}
+    switch = f"--gate-appended-{tag}"
+    wine = os.path.join(engine, "bin", "wine")
+    env = dict(wine_env(engine, home), WINEDEBUG="fixme-all")
+    log = os.path.join(home, "cmdline.log")
+    problems, seen = [], []
+    try:
+        problems += boot_prefix(engine, env, log, timeout)
+        if not problems:
+            for name in names.values():
+                shutil.copyfile(probe, os.path.join(home, name))
+            dos = {role: "Z:" + os.path.join(home, name).replace("/", "\\") for role, name in names.items()}
+            if append:
+                key = f"HKCU\\Software\\Wine\\AppDefaults\\{names['named']}"
+                prompt, code, _ = run_watched([wine, "reg", "add", key, "/v", "CommandLineAppend", "/t", "REG_SZ", "/d",
+                                               switch, "/f"], env, log, 120)
+                if code != 0:
+                    problems.append(f"reg add {key}: exit {code}")
+                problems += settle(engine, env, "reg add")
+        if not problems:
+            prompt, code, text = run_watched([wine, dos["start"], dos["named"], dos["named"], dos["other"]], env, log, 180)
+            lines = chain_lines(text)
+            got = [name for name, _ in lines]
+            want = [names["start"], names["named"], names["named"], names["other"]]
+            if got != want:
+                problems.append(f"the chain ran {got or 'nothing'}, not {want} (exit {code}"
+                                f"{', timed out' if code is None else ''})")
+            else:
+                for (name, cmd), who in zip(lines[1:], ("the named program", "its child", "another name")):
+                    count = cmd.split().count(switch)
+                    wanted = 0 if name == names["other"] else 1
+                    if count != wanted or (wanted and not cmd.rstrip().endswith(switch)):
+                        problems.append(f"{name} ({who}): its command line carries the appended switch {count} times, "
+                                        f"not {wanted}{' at its end' if wanted else ''}: {cmd}")
+                    else:
+                        seen.append(f"{who}: {'appended' if wanted else 'nothing appended'}")
+    finally:
+        problems += end_prefix(engine, env)
+        if os.path.exists(log):
+            shutil.copy(log, os.path.join(tempfile.gettempdir(), "mavrik-cmdline-last.log"))
+        shutil.rmtree(home, ignore_errors=True)
+    return problems, seen
+
+
+def gate_cmdline(engine, ctx):
+    problems, seen = cmdline_check(engine, ctx)
+    return not problems, "AppDefaults CommandLineAppend: " + "; ".join(seen), problems
+
+
+D2D_MODES = [["stack", "engine"], ["d3d10-1"], ["dxgi"], ["hwnd"]]
+
+
+def d2d_check(engine, ctx, extra_env=None):
+    """tools/d2dprobe.c's four modes, each in its own process, the last on a visible window: the engine's own d3d11.dll
+    (DXMT's, which exports D3D11CoreCreateDevice) is the one loaded, D3D10CreateDevice1 makes a device, Direct2D on a
+    D3D11 device clears a texture red and every pixel reads back red, and Direct2D clears a window red. DXMT's
+    winemetal.so must be loaded from the engine."""
+    probe = compile_pe_tool(ctx["work"], "d2dprobe", "64", ["user32", "gdi32"])
+    required = ["lib/wine/x86_64-unix/winemetal.so", "lib/wine/x86_64-unix/winemac.so"]
+    problems, probed, loaded = probe_check(engine, [(probe, mode) for mode in D2D_MODES], required, draws=True,
+                                           extra_env=extra_env)
+    return problems, probed
+
+
+def gate_d2d(engine, ctx):
+    device = metal_device(ctx["work"])
+    if not device:
+        return None, "SKIP: this machine has no Metal device, so DXMT cannot run here", []
+    problems, probed = d2d_check(engine, ctx)
+    return not problems, f"Metal device {device}; " + "; ".join(probed), problems
+
+
+BUILTIN_SIGNATURE = b"Wine builtin DLL".ljust(32, b"\0")
+
+
+def prependskip_standin(work):
+    """A folder for WINEDLLPATH_PREPEND holding x86_64-windows/d3d11.dll: tools/d2dprobe.c built with -DPROBE_DLL (no
+    Direct3D, one export, d2dprobe_standin), with Wine's builtin signature at offset 0x40 as winebuild --builtin writes
+    it, because Wine's loader takes only builtins from a DLL folder."""
+    src = os.path.join(REPO, "tools", "d2dprobe.c")
+    folder = os.path.join(work, "tools", "prependskip")
+    dll = os.path.join(folder, "x86_64-windows", "d3d11.dll")
+    if stale(dll, src):
+        os.makedirs(os.path.dirname(dll), exist_ok=True)
+        subprocess.run([PE_COMPILERS["64"], "-O1", "-s", "-DPROBE_DLL=1", "-shared", "-o", dll + ".tmp", src], check=True)
+        data = bytearray(open(dll + ".tmp", "rb").read())
+        if struct.unpack_from("<I", data, 0x3c)[0] < 0x40 + len(BUILTIN_SIGNATURE):
+            raise RuntimeError(f"{dll}: no room for Wine's builtin signature before the PE header")
+        data[0x40:0x40 + len(BUILTIN_SIGNATURE)] = BUILTIN_SIGNATURE
+        open(dll, "wb").write(data)
+        os.remove(dll + ".tmp")
+    return folder
+
+
+def prependskip_cases(tag):
+    """(case, MAVRIK_PREPEND_SKIP or None, the chain: program names then d2dprobe's arguments, the d3d11.dll the probe
+    must load). "probe" is d2dprobe under this run's name, "parent" a cmdprobe that starts it."""
+    probe, parent = f"gate-skip-{tag}.exe", f"gate-skip-parent-{tag}.exe"
+    return [
+        ("no skip list", None, [probe], "standin"),
+        ("the probe named by file name", f"other.exe;{probe}", [probe], "engine"),
+        ("the probe named by the end of its path, in capitals", f"other.exe;SKIP-{tag.upper()}\\{probe.upper()}",
+         [probe], "engine"),
+        ("a list naming only part of the probe's file name", f"skip-{tag}.exe", [probe], "standin"),
+        ("the probe named, started by an unnamed program", probe, [parent, probe], "engine"),
+        ("the probe unnamed, started by a named program", parent, [parent, probe], "standin"),
+    ]
+
+
+def prependskip_check(engine, ctx, cases=None, timeout=900):
+    """Patch 0055, with the display driver off: in a fresh prefix, tools/d2dprobe.c's stack mode, under names of this run's
+    own, with a stand-in d3d11.dll in front through WINEDLLPATH_PREPEND (prependskip_standin). For each case that cases
+    (a function of this run's tag, prependskip_cases by default) gives, the probe must load the d3d11.dll the case names: the stand-in when no MAVRIK_PREPEND_SKIP entry
+    names the probe, the engine's own when one does (by file name, or by the end of its path without case), whatever
+    names its parent. Returns (problems, what was seen)."""
+    probe = compile_pe_tool(ctx["work"], "d2dprobe", "64", ["user32", "gdi32"])
+    chain = compile_pe_tool(ctx["work"], "cmdprobe", "64", [])
+    standin = prependskip_standin(ctx["work"])
+    tag = os.urandom(2).hex()
+    home = tempfile.mkdtemp(prefix="prependskip-")
+    folder = os.path.join(home, f"skip-{tag}")
+    wine = os.path.join(engine, "bin", "wine")
+    env = dict(wine_env(engine, home), WINEDEBUG="fixme-all")
+    log = os.path.join(home, "prependskip.log")
+    problems, seen = [], []
+    try:
+        problems += boot_prefix(engine, env, log, timeout)
+        os.makedirs(folder)
+        for case, skip, programs, want in ([] if problems else (cases or prependskip_cases)(tag)):
+            dos = []
+            for name in programs:
+                path = os.path.join(folder, name)
+                if not os.path.exists(path):
+                    shutil.copyfile(chain if "parent" in name else probe, path)
+                dos.append("Z:" + path.replace("/", "\\"))
+            case_env = dict(env, WINEDLLPATH_PREPEND=standin)
+            if skip is not None:
+                case_env["MAVRIK_PREPEND_SKIP"] = skip
+            prompt, code, text = run_watched([wine] + [os.path.join(folder, programs[0])] + dos[1:] + ["stack", want],
+                                             case_env, log, 180)
+            checks = [l.split("\t") for l in text.splitlines() if l.startswith("check\tstack\t")]
+            if not checks:
+                problems.append(f"{case}: the probe did not run to the end (exit {code}"
+                                f"{', timed out' if code is None else ''})")
+            elif checks[-1][2] != "ok":
+                problems.append(f"{case}: {checks[-1][3] if len(checks[-1]) > 3 else 'stack failed'}")
+            else:
+                seen.append(f"{case}: {want}")
+    finally:
+        problems += end_prefix(engine, env)
+        if os.path.exists(log):
+            shutil.copy(log, os.path.join(tempfile.gettempdir(), "mavrik-prependskip-last.log"))
+        shutil.rmtree(home, ignore_errors=True)
+    return problems, seen
+
+
+def gate_prependskip(engine, ctx):
+    problems, seen = prependskip_check(engine, ctx)
+    return not problems, "d3d11.dll loaded: " + "; ".join(seen), problems
+
+
 GATES = [("relocatable", gate_relocatable), ("dlopen", gate_dlopen), ("pe32", gate_pe32),
          ("winemac", gate_winemac), ("addons", gate_addons), ("wine", gate_wine), ("fonts", gate_fonts),
          ("media", gate_media), ("licences", gate_licences), ("nogpl", gate_nogpl),
          ("identity", gate_identity), ("buildpaths", gate_buildpaths), ("dxmt", gate_dxmt), ("d3d11", gate_d3d11),
-         ("playback", gate_playback), ("steamredirect", gate_steamredirect), ("dockname", gate_dockname),
-         ("controllers", gate_controllers), ("gamemode", gate_gamemode)]
+         ("d2d", gate_d2d), ("playback", gate_playback), ("steamredirect", gate_steamredirect),
+         ("dockname", gate_dockname), ("controllers", gate_controllers), ("gamemode", gate_gamemode),
+         ("cmdline", gate_cmdline), ("prependskip", gate_prependskip)]
 
 
 # ---------------------------------------------------------------- running

@@ -94,6 +94,28 @@ def skipped(results, gate, bad_input, reason):
     print(f"selftest {gate}: {bad_input} -> not run ({reason})")
 
 
+def launcher_rows(results, engine, ctx):
+    """The rows of the gates for what a launcher sets: cmdline, d2d and prependskip, each on the real engine."""
+    # cmdline: no CommandLineAppend value, so the named program and its child see nothing appended (patch 0045).
+    case(results, "cmdline", "no CommandLineAppend value for the named program", G.cmdline_check(engine, ctx, append=False)[0],
+         r"^gate-cmd-named-\w+\.exe \((the named program|its child)\): its command line carries the appended switch 0 times, not 1")
+
+    # d2d: the prependskip gate's stand-in d3d11.dll in front through WINEDLLPATH_PREPEND, as a launcher puts D3DMetal's,
+    # so the probe loads a d3d11.dll without D3D11CoreCreateDevice: Direct2D's device aborts, or never draws.
+    if G.metal_device(ctx["work"]):
+        case(results, "d2d", "a stand-in d3d11.dll without D3D11CoreCreateDevice in front through WINEDLLPATH_PREPEND",
+             G.d2d_check(engine, ctx, extra_env={"WINEDLLPATH_PREPEND": G.prependskip_standin(ctx["work"])})[0],
+             r"^d2dprobe64\.exe( did not run to the end|: (stack|d3d10-1|dxgi|hwnd) failed)")
+    else:
+        skipped(results, "d2d", "a stand-in d3d11.dll in front through WINEDLLPATH_PREPEND", "this machine has no Metal device")
+
+    # prependskip: a skip list that names another program, so the probe keeps the stand-in in front (patch 0055).
+    other = "a skip list naming only another program"
+    case(results, "prependskip", other,
+         G.prependskip_check(engine, ctx, cases=lambda tag: [(other, "gate-other.exe", [f"gate-skip-{tag}.exe"], "engine")])[0],
+         "^" + re.escape(other) + r": d3d11\.dll is standin \(it exports d2dprobe_standin\), engine wanted")
+
+
 def run(engine, work):
     global START
     START = time.time()
@@ -551,6 +573,8 @@ def run(engine, work):
     else:
         skipped(results, "dockname", "an engine clone without the naming call, titles past the name slot, an ntdll "
                 "with CrossOver's link condition, and one with its hard link", "not in a login (Aqua) session")
+
+    launcher_rows(results, engine, ctx)
 
     # The engine clones Wine ran from go only now: macOS's syspolicyd checks each new program while it
     # runs, and crashes when the file is gone before it gets to it (it crashed on such files from
