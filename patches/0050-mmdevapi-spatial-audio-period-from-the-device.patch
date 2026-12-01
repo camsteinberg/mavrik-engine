@@ -1,0 +1,45 @@
+Spatial audio tells a game the device's real period, not a fixed 10 ms.
+
+From upstream Wine (wine-mirror/wine, LGPL-2.1-or-later): commit 8891603b59c12a61b156e7b36499123dc1ad49ed by Huw
+Davies, "mmdevapi: Retrieve the period from the device." (2026-10-29, Wine 11.21), unchanged. It came after
+CrossOver 26.3.0 and applies to this series with no fuzz.
+
+Since patch 0009 (upstream da0b0847) the Mac driver reports the device's real period (512 frames at 48 kHz is
+10.67 ms), but ISpatialAudioClient::GetMaxFrameCount still assumed 10 ms, so a game that places sounds through
+Windows' spatial audio objects was told it could write fewer frames than each period asks for. It now asks the
+device for its period; upstream's message names it as the fix of da0b0847.
+
+With this series: on the default endpoint, 0043 resolves the device to the current default output, as for every
+other period query.
+
+Upstream status: in Wine master since 11.21. Remove when the pinned CrossOver sources carry it.
+
+diff --git a/dlls/mmdevapi/spatialaudio.c b/dlls/mmdevapi/spatialaudio.c
+index b12adb3..7b68a2e 100644
+--- a/dlls/mmdevapi/spatialaudio.c
++++ b/dlls/mmdevapi/spatialaudio.c
+@@ -626,12 +626,21 @@ static HRESULT WINAPI SAC_GetMaxFrameCount(ISpatialAudioClient *iface,
+         const WAVEFORMATEX *format, UINT32 *count)
+ {
+     SpatialAudioImpl *This = impl_from_ISpatialAudioClient(iface);
+-
+-    /* FIXME: should get device period from the device */
+-    static const REFERENCE_TIME period = 100000;
++    REFERENCE_TIME period = 100000;
++    IAudioClient *client;
++    HRESULT hr;
+ 
+     TRACE("(%p)->(%p, %p)\n", This, format, count);
+ 
++    hr = IMMDevice_Activate(This->mmdev, &IID_IAudioClient, CLSCTX_INPROC_SERVER, NULL, (void **)&client);
++    if (SUCCEEDED(hr))
++    {
++        hr = IAudioClient_GetDevicePeriod(client, &period, NULL);
++        IAudioClient_Release(client);
++    }
++    if (FAILED(hr))
++        WARN("Failed to retrieve device period: %08lx\n", hr);
++
+     *count = MulDiv(period, format->nSamplesPerSec, 10000000);
+ 
+     return S_OK;
