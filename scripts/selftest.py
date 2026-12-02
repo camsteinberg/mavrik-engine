@@ -97,9 +97,9 @@ def skipped(results, gate, bad_input, reason):
 
 def launcher_rows(results, engine, ctx):
     """The rows of the gates for what a launcher sets: cmdline, d2d and prependskip, each on the real engine."""
-    # cmdline: no CommandLineAppend value, so the named program and its child see nothing appended (patch 0045).
+    # cmdline: no CommandLineAppend value, so the named program sees nothing appended, however it is started (patch 0045).
     case(results, "cmdline", "no CommandLineAppend value for the named program", G.cmdline_check(engine, ctx, append=False)[0],
-         r"^gate-cmd-named-\w+\.exe \((the named program|its child)\): its command line carries the appended switch 0 times, not 1")
+         r"^gate-cmd-named-\w+\.exe \((the named program|its child|started with no program name)\): its command line carries the appended switch 0 times, not 1")
 
     # d2d: the prependskip gate's stand-in d3d11.dll in front through WINEDLLPATH_PREPEND, as a launcher puts D3DMetal's,
     # so the probe loads a d3d11.dll without D3D11CoreCreateDevice: Direct2D's device aborts, or never draws.

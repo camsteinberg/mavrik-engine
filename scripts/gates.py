@@ -110,7 +110,8 @@ The gates:
   cmdline       patch 0045, with the display driver off: with HKCU\\Software\\Wine\\AppDefaults\\<program>.exe
                 CommandLineAppend set to a switch, a chain of programs (tools/cmdprobe.c, copied under names of
                 the gate's own) shows that the named program and its child of the same name each get the switch
-                once at the end of their command line, and a program of another name gets none
+                once at the end of their command line, and so does the named program started with no program name
+                (lpApplicationName NULL, the command line only), while a program of another name gets none
   prependskip   patch 0055, with the display driver off: a stand-in d3d11.dll (no Direct3D, one export of its own,
                 Wine's builtin signature) in front through WINEDLLPATH_PREPEND, and tools/d2dprobe.c's stack
                 mode under names of the gate's own: with no MAVRIK_PREPEND_SKIP, or a list that names only part of
@@ -1922,14 +1923,16 @@ def chain_lines(text):
 def cmdline_check(engine, ctx, append=True, timeout=900):
     """Patch 0045, with the display driver off: in a fresh prefix, HKCU\\Software\\Wine\\AppDefaults\\<named>.exe
     CommandLineAppend holds a switch of this run's own (unless append is False), then a chain of tools/cmdprobe.c
-    copies runs: an unnamed starter, the named program, the named program again as its child, and a program of
-    another name as the last child. The named program and its child must each see the switch once at the end of their
-    command line, and the other name must not see it. (Wine starts the first program of a command without
-    CreateProcess, so the starter is not checked.) Returns (problems, what was seen)."""
+    copies runs: an unnamed starter, the named program, the named program again as its child, a program of another
+    name, a starter that passes no program name (lpApplicationName NULL, see tools/cmdprobe.c), and the named program
+    once more as its child. The named program must see the switch once at the end of its command line each time,
+    whether CreateProcess was given its file name or only the command line; the other names must not see it. (Wine
+    starts the first program of a command without CreateProcess, so the first starter is not checked.) Returns
+    (problems, what was seen)."""
     probe = compile_pe_tool(ctx["work"], "cmdprobe", "64", [])
     home = tempfile.mkdtemp(prefix="cmdline-")
     tag = os.urandom(2).hex()
-    names = {role: f"gate-cmd-{role}-{tag}.exe" for role in ("start", "named", "other")}
+    names = {role: f"gate-cmd-{role}-{tag}.exe" for role in ("start", "named", "other", "noapp")}
     switch = f"--gate-appended-{tag}"
     wine = os.path.join(engine, "bin", "wine")
     env = dict(wine_env(engine, home), WINEDEBUG="fixme-all")
@@ -1949,17 +1952,20 @@ def cmdline_check(engine, ctx, append=True, timeout=900):
                     problems.append(f"reg add {key}: exit {code}")
                 problems += settle(engine, env, "reg add")
         if not problems:
-            prompt, code, text = run_watched([wine, dos["start"], dos["named"], dos["named"], dos["other"]], env, log, 180)
+            roles = ["start", "named", "named", "other", "noapp", "named"]
+            prompt, code, text = run_watched([wine] + [dos[role] for role in roles], env, log, 180)
             lines = chain_lines(text)
             got = [name for name, _ in lines]
-            want = [names["start"], names["named"], names["named"], names["other"]]
+            want = [names[role] for role in roles]
             if got != want:
                 problems.append(f"the chain ran {got or 'nothing'}, not {want} (exit {code}"
                                 f"{', timed out' if code is None else ''})")
             else:
-                for (name, cmd), who in zip(lines[1:], ("the named program", "its child", "another name")):
+                for (name, cmd), who in zip(lines[1:], ("the named program", "its child", "another name",
+                                                        "a starter that names no program",
+                                                        "started with no program name")):
                     count = cmd.split().count(switch)
-                    wanted = 0 if name == names["other"] else 1
+                    wanted = 1 if name == names["named"] else 0
                     if count != wanted or (wanted and not cmd.rstrip().endswith(switch)):
                         problems.append(f"{name} ({who}): its command line carries the appended switch {count} times, "
                                         f"not {wanted}{' at its end' if wanted else ''}: {cmd}")

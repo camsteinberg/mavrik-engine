@@ -106,10 +106,11 @@ property the case breaks):
   revision 11's `ntdll.so` (no switch), named in `SELFTEST_R11_NTDLL`.
 - **cmdline**: patch 0045, with no display. With `HKCU\Software\Wine\AppDefaults\<program>.exe\CommandLineAppend`
   set to a switch of the run's own, a chain of copies of [`tools/cmdprobe.c`](../tools/cmdprobe.c) runs: an unnamed
-  starter, the named program, the named program again as its child, and a program of another name. The named program
-  and its child must each see the switch once, at the end of their command line, and the other name must not see it.
-  (Wine starts the first program of a command without `CreateProcess`, so the value never reaches it; the starter is
-  not checked.)
+  starter, the named program, the named program again as its child, a program of another name, a starter that gives
+  `CreateProcess` no program name (`lpApplicationName` NULL, the command line only, as Chromium-style launchers do),
+  and the named program once more as its child. The named program must see the switch once, at the end of its command
+  line, on both paths, and the other names must not see it. (Wine starts the first program of a command without
+  `CreateProcess`, so the value never reaches it; the first starter is not checked.)
 - **prependskip**: patch 0055, with no display. A stand-in `d3d11.dll` (built from `tools/d2dprobe.c`, no Direct3D,
   one export of its own, Wine's builtin signature) is put in front through `WINEDLLPATH_PREPEND`, and the d2d probe's
   `stack` mode, under names of the run's own, reports which `d3d11.dll` it loaded. With no `MAVRIK_PREPEND_SKIP`, or a
@@ -128,7 +129,7 @@ property the case breaks):
   whole. A program that does not exist, and no program at all, each end the stand-in with a non-zero exit code and a
   line on standard error saying why.
 
-The self-test rows of these three: cmdline with no value set (the named program and its child see nothing); d2d with
+The self-test rows of these three: cmdline with no value set (the named program sees nothing, on either path); d2d with
 the stand-in `d3d11.dll` in front, as a launcher puts D3DMetal's (Direct2D's device aborts or never draws); prependskip
 with a list that names only another program (the probe keeps the stand-in). The epicstandin gate has two rows: a
 stand-in that splits its command line into arguments and joins them again, quoting the ones with a space (the probe gets
