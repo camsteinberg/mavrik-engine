@@ -34,13 +34,17 @@ decides for every stream. When the default output changes, the output unit moves
 any) stays in front of it, and 0043's listener gives the new device its I/O buffer as before. So the stream follows
 in every case:
 - Made on a stereo output (every Mac's own outputs, AirPods): surround is mixed to stereo, and stays mixed on a move
-  to another stereo output. On a move to a surround output it plays as stereo on the front pair. Nothing is lost.
+  to another stereo output. On a move to a surround output it plays the stereo mix on the front pair: the dialogue
+  is kept, the surround placement is not.
 - A stereo or mono stream: no mixer, as before.
 - Made on a surround output, then moved to a stereo output: the stream reaches the output unit in surround (in its
   own layout or mixed to the surround device's), and the unit keeps the front pair, as every stereo output did
   before this patch.
-No route plays worse than without this patch. Deciding again on each move would mean stopping, rebuilding and
-restarting the units from CoreAudio's notification thread, and is left for later.
+One route plays worse than without this patch: a surround stream made on a stereo output and then moved to a
+surround output plays the stereo mix there, where it used to play in full surround. Every other route plays as well
+as before or better.
+Deciding again on each move would mean stopping, rebuilding and restarting the units from CoreAudio's notification
+thread, and is left for later.
 
 Upstream status: in Wine master since 11.21. Remove when the pinned CrossOver sources carry these commits, keeping
 the comp_desc fix until upstream has it.
