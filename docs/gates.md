@@ -127,11 +127,13 @@ property the case breaks):
   spaces, a tab, quotes inside a word, a trailing space), in another folder, the probe's command line is the
   stand-in's own after its name and the spaces after it, character for character, and the exit code 300 comes back
   whole. A program that does not exist, and no program at all, each end the stand-in with a non-zero exit code and a
-  line on standard error saying why.
+  line on standard error saying why. Given a missing program (a path in quotes, then a bare name) followed by sign-in
+  arguments, that line names the program and holds none of the arguments.
 
 The self-test rows of these three: cmdline with no value set (the named program sees nothing, on either path); d2d with
 the stand-in `d3d11.dll` in front, as a launcher puts D3DMetal's (Direct2D's device aborts or never draws); prependskip
-with a list that names only another program (the probe keeps the stand-in). The epicstandin gate has two rows: a
+with a list that names only another program (the probe keeps the stand-in). The epicstandin gate has three rows: a
 stand-in that splits its command line into arguments and joins them again, quoting the ones with a space (the probe gets
-other arguments and another command line), and the engine's stand-in copied as `EpicGamesLauncher2.exe` (the probe's
-parent has the wrong name).
+other arguments and another command line), the engine's stand-in copied as `EpicGamesLauncher2.exe` (the probe's
+parent has the wrong name), and a stand-in that prints its whole command line when it cannot start the program (the
+line does not name the program alone, and it holds the sign-in arguments).

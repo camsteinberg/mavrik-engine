@@ -130,7 +130,7 @@ int wmain(int argc, wchar_t **argv)
     STARTUPINFOW si = {sizeof(si)};
     PROCESS_INFORMATION pi;
     DWORD code = 1;
-    int i;
+    int i, program = 0;
     if (argc < 2) { fwprintf(stderr, L"EpicGamesLauncher stand-in: no program to start\n"); return 1; }
     for (i = 1; i < argc; i++)
     {
@@ -139,10 +139,39 @@ int wmain(int argc, wchar_t **argv)
         if (quote) wcscat(cmd, L"\"");
         wcscat(cmd, argv[i]);
         if (quote) wcscat(cmd, L"\"");
+        if (i == 1) program = (int)wcslen(cmd);
     }
     if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
     {
-        fwprintf(stderr, L"EpicGamesLauncher stand-in: cannot start %ls (error %lu)\n", cmd, GetLastError());
+        fwprintf(stderr, L"EpicGamesLauncher stand-in: cannot start %.*ls: (error %lu)\n", program, cmd, GetLastError());
+        return 1;
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    GetExitCodeProcess(pi.hProcess, &code);
+    return (int)code;
+}
+"""
+
+# A stand-in that passes its command line on exactly, as the real one does, but when it cannot start the program
+# prints the whole command line after its own name, arguments and all.
+LEAKING_STANDIN_C = r"""#include <windows.h>
+#include <stdio.h>
+#include <wchar.h>
+int wmain(int argc, wchar_t **argv)
+{
+    wchar_t *p = GetCommandLineW(), *cmd;
+    STARTUPINFOW si = {sizeof(si)};
+    PROCESS_INFORMATION pi;
+    DWORD code = 1;
+    (void)argc; (void)argv;
+    if (*p == L'"') { for (p++; *p && *p != L'"'; p++); if (*p) p++; }
+    else while (*p && *p != L' ' && *p != L'\t') p++;
+    while (*p == L' ' || *p == L'\t') p++;
+    if (!*p) { fwprintf(stderr, L"EpicGamesLauncher stand-in: no program to start\n"); return 1; }
+    cmd = _wcsdup(p);
+    if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+    {
+        fwprintf(stderr, L"EpicGamesLauncher stand-in: cannot start %ls: (error %lu)\n", p, GetLastError());
         return 1;
     }
     WaitForSingleObject(pi.hProcess, INFINITE);
@@ -152,17 +181,23 @@ int wmain(int argc, wchar_t **argv)
 """
 
 
+def standin_from_source(folder, name, source):
+    """Builds a stand-in from C source into folder/name/EpicGamesLauncher.exe and returns its path."""
+    exe = os.path.join(folder, name, "EpicGamesLauncher.exe")
+    os.makedirs(os.path.dirname(exe))
+    src = os.path.join(folder, name + ".c")
+    open(src, "w").write(source)
+    subprocess.run([G.PE_COMPILERS["64"], "-O1", "-s", "-municode", "-o", exe, src], check=True)
+    return exe
+
+
 def epicstandin_rows(results, engine, ctx, tmp):
     """The epicstandin gate's rows, each with a stand-in of its own in front of the engine's probe."""
     # A stand-in that rebuilds its command line from its arguments: the program gets other arguments and another
     # command line than the stand-in was given.
     folder = os.path.join(tmp, "epicstandin")
     os.makedirs(folder, exist_ok=True)
-    rejoining = os.path.join(folder, "rejoining", "EpicGamesLauncher.exe")
-    os.makedirs(os.path.dirname(rejoining))
-    src = os.path.join(folder, "rejoining.c")
-    open(src, "w").write(REJOINING_STANDIN_C)
-    subprocess.run([G.PE_COMPILERS["64"], "-O1", "-s", "-municode", "-o", rejoining, src], check=True)
+    rejoining = standin_from_source(folder, "rejoining", REJOINING_STANDIN_C)
     case(results, "epicstandin", "a stand-in that splits its command line and joins the arguments again",
          G.epicstandin_check(engine, ctx, standin=rejoining)[0],
          r"^started by (Wine|a Windows program): the program( got the arguments|'s command line is) ")
@@ -172,6 +207,13 @@ def epicstandin_rows(results, engine, ctx, tmp):
     case(results, "epicstandin", "the engine's stand-in copied as EpicGamesLauncher2.exe",
          G.epicstandin_check(engine, ctx, standin=renamed)[0],
          r"^started by (Wine|a Windows program): the program's parent is EpicGamesLauncher2\.exe, not EpicGamesLauncher\.exe$")
+    # A stand-in that prints its whole command line when it cannot start the program: the line does not name the
+    # program alone, and it carries the sign-in arguments.
+    leaking = standin_from_source(folder, "leaking", LEAKING_STANDIN_C)
+    case(results, "epicstandin", "a stand-in that prints its whole command line when it cannot start the program",
+         G.epicstandin_check(engine, ctx, standin=leaking)[0],
+         r"^a program that does not exist, its (path quoted|name bare): the stand-in (ended with exit code 1 and did not "
+         r"say 'EpicGamesLauncher stand-in: cannot start |printed 'gate(code|user|id)[0-9a-f]{4}', an argument after)")
 
 
 def run(engine, work):

@@ -127,7 +127,9 @@ The gates:
                 (doubled spaces, a tab, quotes inside a word, a trailing space), in another folder, the probe's command
                 line is the stand-in's own after its name and the spaces after it, character for character, and an
                 exit code past 255 comes back whole. A program that does not exist, and no program at all, each end
-                the stand-in with a non-zero exit code and a line on standard error saying why
+                the stand-in with a non-zero exit code and a line on standard error saying why. Given a missing
+                program (a path in quotes, then a bare name) with sign-in arguments after it, that line names the
+                program and holds none of those arguments
 
 A gate returns PASS, FAIL or, for d3d11, d2d and dockname only, SKIP with its reason.
 
@@ -2157,7 +2159,8 @@ def epic_static_problems(engine):
 def epicstandin_check(engine, ctx, standin=None, timeout=900):
     """The Epic stand-in, with the display driver off, in a fresh prefix: standin (by default the engine's own) starts
     tools/epicprobe.c from Wine's command line and from a Windows program's hand-made one, and fails with a message on a
-    program that does not exist and on none. Returns (problems, what was seen)."""
+    program that does not exist (naming the program and none of the arguments after it) and on none. Returns
+    (problems, what was seen)."""
     standin = standin or os.path.join(engine, EPIC_STANDIN)
     probe = compile_pe_tool(ctx["work"], "epicprobe", "64", ["shell32"], ["-municode"])
     home = os.path.realpath(tempfile.mkdtemp(prefix="epicstandin-"))  # Wine reports the working folder resolved
@@ -2226,17 +2229,29 @@ def epicstandin_check(engine, ctx, standin=None, timeout=900):
             if not found:
                 seen.append(f"{case}: the command line exact, parent {EPIC_PARENT}, the caller's folder, exit code 300")
 
-            # A program that does not exist, and no program.
-            for case, args, says in (("a program that does not exist", [dos_path(os.path.join(folder, f"none-{tag}.exe"))],
-                                      "EpicGamesLauncher stand-in: cannot start "),
+            # A program that does not exist, by a path in quotes (its folder has spaces) and by a bare name, each with
+            # sign-in arguments after it as Epic's own launcher passes them: the stand-in names the program alone, and
+            # never prints what follows it. Then no program at all.
+            missing = dos_path(os.path.join(folder, f"none-{tag}.exe"))
+            secrets = [f"-AUTH_PASSWORD=gatecode{tag}", f"-epicusername=gateuser{tag}", f"-epicuserid=gateid{tag}"]
+            for case, args, says in (("a program that does not exist, its path quoted", [missing] + secrets,
+                                      f'EpicGamesLauncher stand-in: cannot start "{missing}": '),
+                                     ("a program that does not exist, its name bare", [f"none-{tag}.exe"] + secrets,
+                                      f"EpicGamesLauncher stand-in: cannot start none-{tag}.exe: "),
                                      ("no program", [], "EpicGamesLauncher stand-in: no program to start")):
                 prompt, code, text = run_watched([wine, standin] + args, env, log, 120, cwd=cwd_a)
+                found = []
                 if code in (0, None) or says not in text:
-                    problems.append(f"{case}: the stand-in ended with exit code {code}"
-                                    f"{', timed out' if code is None else ''} and {'said' if says in text else 'did not say'} "
-                                    f"{says!r}")
-                else:
-                    seen.append(f"{case}: exit code {code}, says why")
+                    found.append(f"{case}: the stand-in ended with exit code {code}"
+                                 f"{', timed out' if code is None else ''} and {'said' if says in text else 'did not say'} "
+                                 f"{says!r}")
+                for arg in args[1:]:
+                    if arg.partition("=")[2] in text:
+                        found.append(f"{case}: the stand-in printed {arg.partition('=')[2]!r}, an argument after the "
+                                     "program")
+                problems += found
+                if not found:
+                    seen.append(f"{case}: exit code {code}, says why" + (", names the program alone" if args else ""))
     finally:
         problems += end_prefix(engine, env)
         if os.path.exists(log):
