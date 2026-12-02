@@ -113,13 +113,15 @@ folder and macOS is used, and no file names the machine or the folders it was bu
 - **Programs that skip the per-launch DLL folder**: `MAVRIK_PREPEND_SKIP` lists programs, separated by `;`, that do
   not get `WINEDLLPATH_PREPEND`'s folders and load the engine's own builtins instead (patch 0055). Each entry is a
   file name (`SocialClubHelper.exe`) or the end of a Windows path (`Rockstar Games\Launcher\Launcher.exe`), matched
-  without case at a `\` boundary. Each process decides by its own program's path, before its first DLL loads, and
-  both variables pass to its children: a listed launcher still starts its game with the prepended folders, and a
-  listed program started by an unlisted one skips them. It is for a program that cannot run on the layer in front:
-  D3DMetal has no `d3d10core`, `d3d10_1` or `d2d1`, so a 64-bit program that draws with Direct2D aborts at its first
-  device ("unimplemented function D3D11.DLL.D3D11CoreCreateDevice"), and on D3DMetal's own Direct3D 11 device
-  Direct2D cannot make a device context. A listed program gets DXMT's `d3d11`, `dxgi`, `d3d10core` and `nvapi64` and
-  Wine's `d3d12`, as in a session without the prepend. `WINEDEBUG=+loaddll` logs each skip.
+  without case at a `\` boundary. Entries are not trimmed, so put no spaces around them: in `a.exe; b.exe` the second
+  entry is ` b.exe`, with its space, and does not match `b.exe`. Each process decides by its own program's path,
+  before its first DLL loads, and both variables pass to its children: a listed launcher still starts its game with
+  the prepended folders, and a listed program started by an unlisted one skips them. It is for a program that cannot
+  run on the layer in front: D3DMetal has no `d3d10core`, `d3d10_1` or `d2d1`, so a 64-bit program that draws with
+  Direct2D aborts at its first device ("unimplemented function D3D11.DLL.D3D11CoreCreateDevice"), and on D3DMetal's
+  own Direct3D 11 device Direct2D cannot make a device context. A listed program gets DXMT's `d3d11`, `dxgi`,
+  `d3d10core` and `nvapi64` and Wine's `d3d12`, as in a session without the prepend. `WINEDEBUG=+loaddll` logs each
+  skip.
 - **A program's own start options**: the registry value `HKCU\Software\Wine\AppDefaults\<program>.exe\CommandLineAppend`
   (a string) is appended, after a space, to the command line of every process created from a file of that name
   (patch 0045, Highball's). It reaches a program that another program starts, such as a launcher's browser; the
