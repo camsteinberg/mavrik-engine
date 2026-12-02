@@ -133,8 +133,9 @@ folder and macOS is used, and no file names the machine or the folders it was bu
   game's program and arguments after it: `wine <engine>/share/mavrik/EpicGamesLauncher.exe <program> [arguments]`. It
   starts the program with the rest of its own command line exactly as given (quotes and spacing kept), in the caller's
   working folder and environment, waits for it and ends with its exit code. If it cannot start the program, it says why
-  on standard error and ends with exit code 1. It is a console program: started by a Windows program that has no
-  console, it gets a console window. Its file name is what the game checks, so it must keep it.
+  on standard error, naming the program alone, and ends with exit code 1. It never prints the arguments, which on
+  Epic's route carry the player's sign-in code and account name. It is a console program: started by a Windows program
+  that has no console, it gets a console window. Its file name is what the game checks, so it must keep it.
 - **Fixes from Highball's engine** (patches 0019 to 0033, each with its own header): the fiber and
   error-code slots macOS shares with Windows code (fiber games, Unity's error codes), Unity and
   Unreal videos under DXMT, old modules no longer turning data execution prevention off for a whole

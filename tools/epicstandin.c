@@ -8,7 +8,8 @@
  * exactly as it was given: everything after its own name and the spaces after it, quotes and spacing kept, never
  * split into arguments and joined again. PROGRAM runs in the caller's working folder, with the caller's
  * environment. The stand-in waits for it and ends with its exit code. If it cannot start PROGRAM, it says why on
- * standard error and ends with exit code 1; with no PROGRAM, it prints its usage and ends with exit code 1.
+ * standard error and ends with exit code 1; with no PROGRAM, it prints its usage and ends with exit code 1. It never
+ * prints the ARGUMENTS: Epic's own launcher passes a game its sign-in code and account name in them.
  *
  * The idea is heroic-epic-integration's (Etaash Mathamsetty, MIT) and Highball's; this file is written from
  * scratch. It links no C runtime: its only import is kernel32, so the program is this source and nothing else.
@@ -26,12 +27,13 @@ static void zero(void *p, SIZE_T n)
     while (n--) *b++ = 0;
 }
 
-/* Writes text to standard error: as UTF-16 to a console, as UTF-8 to a file or a pipe. */
-static void say(const WCHAR *text)
+/* Writes the first len characters of text to standard error: as UTF-16 to a console, as UTF-8 to a file or a
+ * pipe. */
+static void say_part(const WCHAR *text, int len)
 {
     HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
     DWORD mode, done;
-    int len = lstrlenW(text), size;
+    int size;
     char *utf8;
 
     if (!err || err == INVALID_HANDLE_VALUE || !len) return;
@@ -45,6 +47,11 @@ static void say(const WCHAR *text)
     WideCharToMultiByte(CP_UTF8, 0, text, len, utf8, size, NULL, NULL);
     WriteFile(err, utf8, size, &done, NULL);
     HeapFree(GetProcessHeap(), 0, utf8);
+}
+
+static void say(const WCHAR *text)
+{
+    say_part(text, lstrlenW(text));
 }
 
 static void say_number(DWORD n)
@@ -70,6 +77,20 @@ static const WCHAR *after_own_name(const WCHAR *p)
     else
         while (*p && *p != L' ' && *p != L'\t') p++;
     while (*p == L' ' || *p == L'\t') p++;
+    return p;
+}
+
+/* The end of the program's name at the start of a command line, found as CreateProcess finds it when it has no
+ * application name: a name that starts with a quote runs to the closing quote; any other, and one whose quote is
+ * never closed, ends at the first space or tab. */
+static const WCHAR *program_end(const WCHAR *p)
+{
+    const WCHAR *q;
+
+    if (*p == L'"')
+        for (q = p + 1; *q; q++)
+            if (*q == L'"') return q + 1;
+    while (*p && *p != L' ' && *p != L'\t') p++;
     return p;
 }
 
@@ -105,8 +126,9 @@ DWORD WINAPI standin_main(void *peb)
     if (!CreateProcessW(NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
     {
         error = GetLastError();
+        /* The program's name alone: the arguments after it can carry a sign-in code and an account name. */
         say(L"EpicGamesLauncher stand-in: cannot start ");
-        say(rest);
+        say_part(rest, (int)(program_end(rest) - rest));
         say(L": ");
         if (FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_MAX_WIDTH_MASK,
                            NULL, error, 0, why, sizeof(why) / sizeof(why[0]), NULL))
