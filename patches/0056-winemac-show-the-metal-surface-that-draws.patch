@@ -1,0 +1,193 @@
+A Metal client surface that draws while hidden is shown at once, without waiting for its window's thread to pump.
+
+This repository's change, on CrossOver 26.3.0's Mac driver (CrossOver's "CW HACK 22435" code); no other patch in this
+series touches it. Not offered to WineHQ: upstream Wine has no d3dmetal.c.
+
+Each D3DMetal or DXMT swap chain gets its own client surface: a view the Mac driver shows at creation while hiding the
+window's previous one. The view that drew last is the one shown: each nextDrawable on a surface's layer posts
+CLIENT_SURFACE_PRESENTED (d3dmetal_objc.m), and its handler shows that surface (macdrv_client_surface_present). But the
+handler runs only when the window's thread pumps messages. So after an overlay made a second swap chain on a game's
+window, a game whose window thread was not pumping kept drawing into a hidden view: an empty window (white under the
+light appearance, dark under the dark one) until it pumped again.
+
+Now, unchanged: creation shows the new surface as before, and the view that drew last is the one shown. Changed: in the
+nextDrawable hook, a surface that is handing out a drawable while it is not its window's shown one is shown at once,
+from the drawing thread, through win32u's client_surface_present, the entry the handler uses (its surfaces_lock and
+hwnd check keep a surface being detached at window close from being shown; lock order as the handler's: surfaces_lock,
+then the window data lock). The event is then not posted (it would only re-show that surface late, over one shown
+since); it is posted as before whenever the surface is already the shown one, and whenever the direct show could not
+run or did not show it. The check is one unlocked read per frame of a flag on the surface's view (WineContentView, beside CrossOver's
+d3dmetal_client_surface): macdrv_client_surface_present sets it on the view it shows and clears it on the view it
+hides, under the window data lock. A plain run with one swap chain never takes the slow path.
+
+- Threads: the direct show runs only on a Wine thread (NtCurrentTeb() is not NULL; it is pthread_getspecific of the TEB
+  key, NULL on threads Wine did not create). DXMT calls nextDrawable in a unix call on its encode thread, made with
+  CreateThread: measured as a Wine thread. D3DMetal 4.0b3 calls it on a libdispatch worker
+  (com.apple.root.default-qos.overcommit), measured as not one: under D3DMetal only the event shows a surface, as
+  before.
+- Locks: the hook runs before [super nextDrawable], so no layer lock is held, and DXMT's encode thread is inside a unix
+  call, never inside win32u, so it cannot hold surfaces_lock already. The direct show takes surfaces_lock, then the
+  window data lock (recursive), as the event handler does, and asks the main thread to hide and show views without
+  waiting (macdrv_set_view_hidden). No Cocoa code takes either lock.
+- Lifetime: the flag lives on the view the hook already reads; the slow path hands win32u the client surface pointer the
+  hook already reads from that view and posts in the event today, and win32u's check under surfaces_lock is the one the
+  event's handler relies on.
+- OpenGL and Vulkan surfaces are unchanged (their objects build byte for byte as before).
+
+Measured on Mavrik's Direct3D 11 lab probe, in a window, in front. The game clears to a new colour each second from a
+fixed list; a capture every 2 s (ScreenCaptureKit) counts as live when it shows the colour due during that capture:
+
+| case | sequence | today: live picture | with this change |
+| a1 | second device and swap chain, one present, released | yes | yes |
+| a2 | the same, kept, never presented | yes | yes |
+| b | MakeWindowAssociation and a 1x1 second swap chain | yes | yes |
+| c | the game releases its swap chain, then makes a new one | yes | yes |
+| co | the game makes the new one first, then releases the old | yes | yes |
+| cl | the old one is released 2 s after the new one presents | yes | yes |
+| d | a1, then ResizeBuffers on the game's swap chain | yes | yes |
+| n | the window's thread pumps no messages for 10 s | yes | yes |
+| a1n | a1, then 10 s without pumping | NO (dark for the 10 s) | yes |
+| e | a1 from another thread, pumping | yes | yes |
+| f | e with the window's thread not pumping | NO (dark for the 10 s) | yes |
+| g | no pumping during the first 10 s of frames | yes | yes |
+| cn | c while not pumping | yes | yes |
+| con | co while not pumping | yes | yes |
+| rev | a throwaway first swap chain kept, the real one second, not pumping | yes | yes |
+| s1 | an overlay presents once and is released; later co while not pumping | yes | yes |
+| s2 | a splash presents once and is kept; the real one second, not pumping | yes | yes |
+| h | a second swap chain presents every frame for 10 s, then stops | its frame and the game's in turn, then the game's | the same |
+
+Under D3DMetal 4.0b3: a1, c, co and d live on both; f keeps the overlay's last frame for the 10 s on both (the event
+is the only path there). An OpenGL program draws as before. In h the shown surface changed 242 times a second, against
+194 today: both sides present every frame (about 121 pairs a second) and each is now shown when it draws, where today's
+handler, run in batches when the window's thread pumps, merges some changes; the captures look the same.
+
+Window close: the probe destroyed its window while a render thread presented both swap chains in turn (the slow path
+nearly every frame), then exited, 180 times on each engine: today 3 hangs and 2 crashes at process exit, with this
+change 3 hangs and 2 crashes, the hangs with the same stacks (a Core Animation thread waiting on a layer lock after the
+process's threads were ended): an exit race that is there today, not one this change adds.
+
+Untested: The Sims 4 itself (the white window this answers), full screen, child windows, Retina scaling, minimise and
+restore, moving between displays.
+
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -378,6 +378,7 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkR
+     WineMetalView *_metalView;
+ 
+ @public void *d3dmetal_client_surface;   /* CW HACK 22435 */
++@public int d3dmetal_shown;              /* mavrik: the window's showing client view (macdrv_client_surface_present) */
+ }
+ 
+ @property (readonly, nonatomic) BOOL everHadGLContext;
+@@ -4102,8 +4103,27 @@ void macdrv_set_view_d3dmetal_client_surface(macdrv_vi
+ 
+     if ([view isKindOfClass:[WineContentView class]])
+         view->d3dmetal_client_surface = client_surface;
++}
++
++/* mavrik: whether this view is its window's showing client view. Written by macdrv_client_surface_present under the
++ * window data lock, read without a lock by the nextDrawable hook (d3dmetal_objc.m) on the drawing thread. */
++void macdrv_set_view_d3dmetal_shown(macdrv_view v, int shown)
++{
++    WineContentView* view = (WineContentView*)v;
++
++    if ([view isKindOfClass:[WineContentView class]])
++        __atomic_store_n(&view->d3dmetal_shown, shown, __ATOMIC_RELAXED);
+ }
+ 
++int macdrv_get_view_d3dmetal_shown(macdrv_view v)
++{
++    WineContentView* view = (WineContentView*)v;
++
++    if ([view isKindOfClass:[WineContentView class]])
++        return __atomic_load_n(&view->d3dmetal_shown, __ATOMIC_RELAXED);
++    return 1;
++}
++
+ /***********************************************************************
+  *              macdrv_window_background_color
+  *
+diff --git a/dlls/winemac.drv/d3dmetal_objc.m b/dlls/winemac.drv/d3dmetal_objc.m
+--- a/dlls/winemac.drv/d3dmetal_objc.m
++++ b/dlls/winemac.drv/d3dmetal_objc.m
+@@ -57,12 +57,23 @@
+                 if (client_surface)
+                 {
+                     macdrv_event* event;
+-                    event = macdrv_create_event(CLIENT_SURFACE_PRESENTED, (WineWindow*)view.window);
+-                    event->client_surface_presented.client_surface = client_surface;
+ 
+-                    WineEventQueue *queue = [(WineWindow*)view.window queue];
+-                    [queue postEvent:event];
+-                    macdrv_release_event(event);
++                    /* mavrik: a surface that draws while hidden (another swap chain was shown over it) is shown now
++                     * from this thread, without waiting for its window's thread to handle the event below. One unlocked
++                     * read per frame while it is the one shown, which posts the event as before. The event stays the
++                     * path when this thread could not show it (not a Wine thread, or the surface was being detached);
++                     * after a direct show it is not posted, as it would only re-show this surface late. */
++                    if (macdrv_get_view_d3dmetal_shown((macdrv_view)view.superview) ||
++                        !macdrv_client_surface_drawn_hidden(client_surface) ||
++                        !macdrv_get_view_d3dmetal_shown((macdrv_view)view.superview))
++                    {
++                        event = macdrv_create_event(CLIENT_SURFACE_PRESENTED, (WineWindow*)view.window);
++                        event->client_surface_presented.client_surface = client_surface;
++
++                        WineEventQueue *queue = [(WineWindow*)view.window queue];
++                        [queue postEvent:event];
++                        macdrv_release_event(event);
++                    }
+                 }
+             }
+         }
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -656,6 +656,9 @@ extern void *macdrv_get_view_d3dmetal_client_surface(m
+ /* CW HACK 22435 */
+ extern void macdrv_client_surface_presented(const macdrv_event *event);
+ extern void *macdrv_get_view_d3dmetal_client_surface(macdrv_view v);
++extern void macdrv_set_view_d3dmetal_shown(macdrv_view v, int shown);
++extern int macdrv_get_view_d3dmetal_shown(macdrv_view v);
++extern int macdrv_client_surface_drawn_hidden(void *client_surface);
+ void macdrv_set_view_d3dmetal_client_surface(macdrv_view v, void *client_surface);
+ 
+ #endif  /* __WINE_MACDRV_COCOA_H */
+diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -1200,13 +1200,32 @@ static void macdrv_client_surface_present(struct clien
+     if (!(data = get_win_data(surface->client.hwnd))) return;
+     if (data->client_view != surface->cocoa_view)
+     {
+-        if (data->client_view) macdrv_set_view_hidden(data->client_view, TRUE);
++        if (data->client_view)
++        {
++            macdrv_set_view_hidden(data->client_view, TRUE);
++            macdrv_set_view_d3dmetal_shown(data->client_view, 0);
++        }
+         macdrv_set_view_hidden(surface->cocoa_view, FALSE);
++        macdrv_set_view_d3dmetal_shown(surface->cocoa_view, 1);
+         data->client_view = surface->cocoa_view;
+     }
+     release_win_data(data);
+ }
+ 
++/* mavrik: called by d3dmetal_objc.m's nextDrawable hook when the surface handing out a drawable is not its window's
++ * showing one. On a Wine thread (DXMT runs nextDrawable in a unix call on its encode thread, made by CreateThread) the
++ * surface is shown at once through win32u's client_surface_present, the entry the CLIENT_SURFACE_PRESENTED handler
++ * uses once the window's thread pumps (its surfaces_lock and hwnd check keep a surface being detached at window close
++ * from being shown). Returns whether it tried; on a thread Wine did not create (NtCurrentTeb() is NULL there, as on
++ * libdispatch workers) it does nothing and returns 0, and the event shows the surface, as before. */
++int macdrv_client_surface_drawn_hidden(void *client_surface)
++{
++    if (!NtCurrentTeb()) return 0;
++    TRACE("%s drew while hidden: shown now\n", debugstr_client_surface(client_surface));
++    client_surface_present(client_surface);
++    return 1;
++}
++
+ static const struct client_surface_funcs macdrv_client_surface_funcs =
+ {
+     .destroy = macdrv_client_surface_destroy,
