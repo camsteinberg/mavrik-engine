@@ -1,0 +1,55 @@
+A window that covers the screen goes to the Dock when Windows minimises it, though 0034 has hidden the Dock.
+
+This repository's change to the Mac driver, a follow-up to 0034 (it needs 0034: without it the Dock is never hidden
+by Wine and this line never acts). To be offered to WineHQ with 0034.
+
+AppKit ignores -miniaturize: while the application's presentation options hide the Dock: the window stays on screen
+and no windowDidMiniaturize: comes. Measured with a plain Cocoa app (no Wine), one borderless miniaturizable window:
+it is minimised at every window level from 0 to 27, covering the screen or 800x500; with
+NSApplicationPresentationHideDock | NSApplicationPresentationHideMenuBar set it stays on screen in all of them; with
+the auto-hide options, or with the two options taken off just before the call, it is minimised.
+
+0034 sets those two options in -[WineApplicationController updateFullscreenWindows] while Wine is the active app and
+one of its windows covers a screen. When such a window is minimised from the Windows side (setMacDrvState with the
+minimised state: a game calling ShowWindow(SW_MINIMIZE) after it lost the foreground), [super miniaturize:] did
+nothing. Windows then had the window minimised (WS_MINIMIZE, at -32000,-32000) while the Mac window stayed on screen,
+empty (white under the light appearance, dark under the dark one). Every way back waits for the Mac window to come
+back from the Dock (windowDidDeminiaturize:, the Dock's reopen), and a minimised window refuses the focus
+(macdrv_window_got_focus), so the game stayed an empty window until it was quit. Seen with The Sims 4: the EA app
+took the Windows foreground half a second after the game first drew; macOS refused the EA app's own activation, so
+the game's Mac app stayed active and the Dock stayed hidden.
+
+Now: just before that [super miniaturize:nil], if the Dock is hidden, the two options are taken off. Nothing puts
+them back here: putting them back right after the call leaves the window minimised but loses windowDidMiniaturize:
+(measured in the same Cocoa app). 0034's own calls set them again as today: windowDidMiniaturize: and
+windowDidDeminiaturize: call updateFullscreenWindows for a window that covers the screen, and so do activation and
+showing such a window. The window goes to the Dock, as on Windows, and a click on it restores the game, which 0047
+makes the active window. No new state; only this one call site.
+
+Not changed: the Stage Manager and macOS full-screen paths, and the minimise of a window ordered in while minimised
+(pendingMinimize in -orderBelow:orAbove:activate:), which calls [super miniaturize:] after updateFullscreenWindows and
+was not seen to fail.
+
+Measured on Mavrik's Direct3D 11 lab probe on today's engine, doing what the game did (a topmost popup covering the
+screen, SetFullscreenState(TRUE), a second program's SetForegroundWindow 2 s after the first frame, then the probe's
+SetFullscreenState(FALSE) and ShowWindow(SW_MINIMIZE)): the Mac window stayed on screen at level 27, empty, with no
+windowDidMiniaturize:, in every run. Moved to 800x500 before the minimise it went to the Dock; without topmost, or
+with WS_MINIMIZEBOX, it stayed on screen. A titled window went to the Dock and came back.
+
+Untested so far: the probe on an engine with this change, a restore from the Dock, The Sims 4 itself.
+
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -1362,6 +1362,11 @@ @implementation WineWindow
+                     else
+                     {
+                         [self setStyleMask:([self styleMask] | NSWindowStyleMaskMiniaturizable)];
++                        /* AppKit ignores miniaturize: while the Dock is hidden, as
++                           updateFullscreenWindows has it while a window covers a screen. */
++                        if (NSApp.presentationOptions & NSApplicationPresentationHideDock)
++                            NSApp.presentationOptions &= ~(NSApplicationPresentationHideDock |
++                                                           NSApplicationPresentationHideMenuBar);
+                         [super miniaturize:nil];
+                         discard |= event_mask_for_type(WINDOW_BROUGHT_FORWARD) |
+                                    event_mask_for_type(WINDOW_GOT_FOCUS) |
