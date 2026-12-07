@@ -1,0 +1,86 @@
+A program in the background no longer takes the foreground by calling SetFocus.
+
+This repository's change to win32u and the server, to be offered to WineHQ. It changes the step upstream Wine added in
+6b04bdf257 (2025-04-08, bug 56073): SetFocus on a thread with no active window asks for the foreground, and SetFocus
+fails if that is refused. Upstream master and Proton 11 still carry that step.
+
+Wine's own test records what Windows does here (dlls/user32/tests/win.c, near line 3845): a thread with no active
+window calls SetFocus on a window that was never foreground; focus and active window change, the foreground does not.
+Wine marks that check todo_wine.
+
+Why Wine let it through: the server's foreground handler applies its input-time rule (another process with newer
+input keeps the foreground) only to a window that has been named in a foreground request before. A window first
+activated by SetFocus, while its program held the foreground, had never been named, so its first request skipped the
+rule. On The Sims 4 the EA app's UI thread called SetFocus 14 s and 29 s after the game took the front; the request
+for the EA app's main window returned ret 1 with the game as the previous window, and the game minimised itself 3 to
+19 ms later.
+
+Now:
+- NtUserSetFocus sends the request with internal 2 ("from SetFocus") and no longer fails when it is refused; the
+  thread activates its window and sets the focus, as Windows does.
+- The server applies the input-time rule to a request with internal 2 even for a window never named before, and
+  treats only 1 as internal (also for the desktop window line). internal is already an int in the protocol; no
+  protocol change. SetForegroundWindow, a click and the Mac driver's own requests (0047) are unchanged.
+
+Seen on a two-program lab probe (A shows A0 and takes the foreground, starts B; B shows WB and takes the foreground;
+then A makes WA with a child edit WAc, shows WA with SW_SHOWNA, waits 3 s with no input and calls SetFocus(WAc)):
+| case | before | with this change |
+| plain | set_foreground_window hwnd WA, internal 0 -> ret 1, previous WB; B deactivated; foreground WA | set_foreground_window hwnd WA, internal 2 -> ret 0; A's active window WA, focus WAc; B not deactivated; foreground WB |
+| a SendInput click on WA just before the SetFocus | ret 1, foreground WA | ret 1, foreground WA |
+The mavrik lab's minimise runs (a helper program taking the foreground with SetForegroundWindow; a titled window
+minimised and restored) were unchanged. Wine's user32 win and input tests, built alone from this tree, gave the same
+results with and without this change; input.c's test_SetFocus_process passed. The check near win.c:3845 still
+failed: in that test no window holds the foreground, and the server lets a request through when no other process
+holds the foreground, so its todo_wine stays.
+
+Not carried: upstream 9043d6979b and de6af73849 (wine-11.1); the probe passed without them.
+
+Not tested: The Sims 4 with the EA app; a program whose every earlier foreground request named a new window (the
+server's per-process first request is still allowed).
+
+diff --git a/dlls/win32u/input.c b/dlls/win32u/input.c
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -2171,8 +2171,9 @@ HWND WINAPI NtUserSetFocus( HWND hwnd )
+         /* call hooks */
+         if (call_hooks( WH_CBT, HCBT_SETFOCUS, (WPARAM)hwnd, (LPARAM)previous, 0 )) return 0;
+ 
+-        /* activate hwndTop if needed. */
+-        if (!(active = get_active_window()) && !set_foreground_window( hwndTop, FALSE, FALSE )) return 0;
++        /* activate hwndTop if needed. As on Windows, a thread with no active window asks
++         * for the foreground (2: from SetFocus) and activates its window either way. */
++        if (!(active = get_active_window())) set_foreground_window( hwndTop, FALSE, 2 );
+         if (hwndTop != active)
+         {
+             if (!set_active_window( hwndTop, NULL, FALSE, FALSE, 0 )) return 0;
+diff --git a/server/queue.c b/server/queue.c
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -3817,7 +3817,7 @@ DECL_HANDLER(set_foreground_window)
+     struct thread *thread = NULL;
+     struct desktop *desktop;
+     struct msg_queue *queue = get_current_queue();
+-    int is_desktop = 0, set_foreground = 0;
++    int is_desktop = 0, set_foreground = 0, internal = req->internal == 1;
+ 
+     if (!queue || !(desktop = get_thread_desktop( current, 0 ))) return;
+ 
+@@ -3828,7 +3828,8 @@ DECL_HANDLER(set_foreground_window)
+         goto done;
+     }
+ 
+-    if (set_foreground && !req->internal)
++    /* internal 2: the request comes from SetFocus, checked even for a window never foreground before */
++    if ((set_foreground || req->internal == 2) && !internal)
+     {
+         if (!current->process->set_foreground) current->process->set_foreground = 1;
+         else if (!is_current_process_foreground( desktop ) && queue->input && desktop->foreground_input &&
+@@ -3841,7 +3842,7 @@ DECL_HANDLER(set_foreground_window)
+ 
+     reply->previous = desktop->foreground_input ? desktop->foreground_input->shared->active : 0;
+     reply->send_msg_old = (reply->previous && desktop->foreground_input != queue->input);
+-    set_foreground_input( desktop, req->internal || !is_desktop ? thread->queue->input : NULL );
++    set_foreground_input( desktop, internal || !is_desktop ? thread->queue->input : NULL );
+     reply->send_msg_new = (desktop->foreground_input != queue->input);
+ 
+ done:
