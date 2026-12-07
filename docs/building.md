@@ -38,7 +38,7 @@ build refuses any input without a pinned hash.
   unpacked into `share/wine`, so a new Windows folder never asks to download them. Wine Mono's
   source archive is an input too: the notices of every project inside Wine Mono come from it.
 - **MoltenVK**: Vulkan on Metal, from Khronos' own release.
-- **DXMT** (main at f0f9000034, 2026-11-30, tagged v0.81-rc.0; v0.81 itself is not out): Direct3D 10 and 11 on
+- **DXMT** (main at 0060b56d03, 2026-12-03, two commits after the tag v0.81-rc.0; v0.81 itself is not out): Direct3D 10 and 11 on
   Metal, built here from its source with this repository's patches in [`dxmt/patches/`](../dxmt/README.md)
   (`scripts/build-dxmt.sh`, as DXMT's own CI job builds it: LLVM 15.0.7, 3Shain's Wine 8.16, meson and
   mingw-w64, every input pinned and mirrored on this repository's releases). Patch 0002 counts DXMT's

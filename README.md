@@ -63,7 +63,7 @@ Mavrik can fetch it; Mavrik is free, and Apple's licence allows non-commercial d
 
 - Wine 11.0, from CodeWeavers' CrossOver 26.3.0 sources, with the patches in [`patches/`](patches/).
   [`patches/README.md`](patches/README.md) says where each one comes from and why it is there.
-- [DXMT](https://github.com/3Shain/dxmt) at main f0f9000034 (v0.81-rc.0), built from source with the two patches
+- [DXMT](https://github.com/3Shain/dxmt) at main 0060b56d03 (after v0.81-rc.0), built from source with the three patches
   in [`dxmt/patches/`](dxmt/README.md): Direct3D 10 and 11 on Metal.
 - MoltenVK 1.4.2, for games that use Vulkan.
 - GStreamer 1.28.9 and FFmpeg 7.1 from GStreamer's macOS packages, LGPL parts only.
