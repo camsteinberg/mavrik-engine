@@ -1,0 +1,45 @@
+DXMT: count SyncInterval in display refreshes when a frame rate limit is set; the limit is a floor on top.
+
+This repository's change. It is not offered to DXMT as a pull request; the finding goes to DXMT as an issue. Made
+against DXMT f0f9000034 (v0.81-rc.0) with 0001 and 0002.
+
+With d3d11.preferredMaxFrameRate set, DXMT divided the game's SyncInterval by the limit instead of the display's
+refresh rate: the minimum time between presents was max(SyncInterval/limit, 1/limit). A game that asks for
+SyncInterval 2 (60 fps on a 120 Hz display) under a limit of 60 got 2/60 s, 30 fps. A limit above the refresh rate
+shortened a SyncInterval 1 game's hold below one refresh (1/144 s on a 120 Hz display). Now the minimum is
+max(SyncInterval/refresh, 1/limit). Without a limit nothing changes.
+
+While the refresh rate is unknown (DBL_MAX until a display mode is read, and again after leaving exclusive full screen,
+at RestoreDisplayMode), SyncInterval keeps counting in units of the limit, as before, so it is not lost: under a limit
+of 120, SyncInterval 2 stays at 60 fps after leaving exclusive full screen instead of rising to 120. A display mode
+stored with a refresh rate of 0 counts as unknown, so SyncInterval 0 never divides 0 by 0.
+
+Measured on Mavrik's Direct3D 11 lab probe, 120 Hz built-in display, limit 60, 30 s each: SyncInterval 2 ran 29.85 fps
+(97.7% of intervals on 33.33 ms) without this change and 59.73 fps (96.8% on 16.67 ms) with it. SyncInterval 1 under
+the same limit holds 59.76 fps, as before. The measured build also carried a lab patch for automatic pacing, which
+does not run while a frame rate limit is set; this patch alone, without it, is not yet measured.
+
+diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
+index 0b35b13..de165f8 100644
+--- a/src/d3d11/d3d11_swapchain.cpp
++++ b/src/d3d11/d3d11_swapchain.cpp
+@@ -766,11 +766,14 @@ public:
+       return hr;
+     }
+ 
+-    double vsync_duration =
+-        std::max(SyncInterval * 1.0 /
+-                     (preferred_max_frame_rate ? preferred_max_frame_rate
+-                                               : init_refresh_rate_),
+-                 preferred_max_frame_rate ? 1.0 / preferred_max_frame_rate : 0);
++    // SyncInterval counts display refreshes, with or without a frame rate limit; the limit is a floor on top. While the
++    // refresh rate is unknown (DBL_MAX until a mode is read, and after leaving exclusive full screen; a mode without a
++    // rate counts as unknown), SyncInterval counts in units of the limit, as before, so it is not lost.
++    double refresh = init_refresh_rate_ > 0 ? init_refresh_rate_ : DBL_MAX;
++    double vsync_duration = std::max(
++        SyncInterval * 1.0 / (refresh == DBL_MAX && preferred_max_frame_rate ? preferred_max_frame_rate : refresh),
++        preferred_max_frame_rate ? 1.0 / preferred_max_frame_rate : 0
++    );
+ 
+     auto &cmd_queue = device_->GetDXMTDevice().queue();
+     auto chunk = cmd_queue.CurrentChunk();
