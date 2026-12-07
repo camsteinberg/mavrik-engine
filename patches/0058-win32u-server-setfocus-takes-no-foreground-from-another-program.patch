@@ -9,7 +9,8 @@ activates the window or its parent. Wine's check near dlls/user32/tests/win.c:38
 foreground window, and it still reads todo_wine with this change.
 
 Why Wine let it through: the server's foreground handler applies its input-time rule (another process with newer
-input keeps the foreground) only to a window that has been named in a foreground request before, and lets each
+input, or a later foreground change, keeps the foreground; server/queue.c sets that time on every foreground change)
+only to a window that has been named in a foreground request before, and lets each
 process's first checked request through. A window first activated by SetFocus, while its program held the foreground,
 had never been named, so its first request skipped the rule. On The Sims 4 the EA app's UI thread called SetFocus 14 s
 and 29 s after the game took the front; the request for the EA app's main window returned ret 1 with the game as the
@@ -19,7 +20,8 @@ Now:
 - NtUserSetFocus sends the request with internal 2 ("from SetFocus") and no longer fails when it is refused; the
   thread activates its window and sets the focus.
 - The server gives a request with internal 2 only the input-time check (refused when the caller is not the
-  foreground process or its child and its input is older), also for a window never named before. It neither reads
+  foreground process or its child and its input is older than the foreground's last input or foreground
+  change), also for a window never named before. It neither reads
   nor sets the process's first-request pass, which stays for SetForegroundWindow. Requests with internal 0 and 1
   take the same path as before; only 1 counts as internal (also for the desktop window line). internal is already an
   int in the protocol; no protocol change.
@@ -31,21 +33,32 @@ WA with a child edit WAc, shows WA with SW_SHOWNA, waits 3 s with no input and c
 | a SendInput click on WA just before the SetFocus | ret 1, foreground WA | internal 2 -> ret 1, foreground WA |
 | A has made no checked request of its own (A0 shown with SW_SHOWNA) | ret 1, foreground WA | internal 2 -> ret 0, foreground WB |
 | then B takes the foreground again and A, with no input, calls SetForegroundWindow(WA) | ret 1 | ret 1 |
-The last error after a refused focus request read 0 on the probe (runs focus3b-f1-plain1 and focus3c-f1-plain1).
+The last error after a refused focus request read 0 on the probe (runs focus3b-f1-plain1 and focus3c-f1-plain1);
+that is not guaranteed by the code.
 The first form of this patch, which let a SetFocus request use the process's pass, gave ret 1 in the third case and
 ret 0 in the fourth.
 The mavrik lab's minimise runs (a helper program taking the foreground with SetForegroundWindow; a titled window
 minimised and restored) were unchanged. Wine's user32 win and input tests, built alone from this tree, gave the same
-results with and without this change; input.c's test_SetFocus_process passed.
+results with and without this change: win ran 69004 tests with 16 failures, the same lines both times; input gave
+identical summaries. input.c's test_SetFocus_process passed, but it runs as a child of the foreground process and so
+does not reach the refusal path.
 
 Seen on The Sims 4 with the EA app, three starts on the first form of this patch (before the narrowing above): the
 EA app's SetFocus request got internal 2 -> ret 0 at 18, 38 and 50 s after the game took the foreground, and the
 game never left the front by itself. The EA app's pass was already spent before its SetFocus in all three starts.
+One more start of the owner's real Sims 4 on this form (recipe commit 4921e45): the EA app's SetFocus request was
+refused at 30 s, and the game stayed in front.
+
+Known, read in review, seen on no game:
+- A SetFocus after a refused one makes no new request (the thread already has an active window), so the program
+  stays behind if the foreground program dies without closing its windows.
+- A program keeps its one first request for SetForegroundWindow (SetFocus no longer uses it), so one later
+  SetForegroundWindow from the background can still be let through.
 
 Not carried: upstream 9043d6979b and de6af73849 (wine-11.1); the probe passed without them.
 
-Not tested: The Sims 4 with this form; whether Windows sends a background thread the activation messages
-(WM_ACTIVATEAPP, WM_ACTIVATE) that this SetFocus sends.
+Not tested: whether Windows sends a background thread the activation messages (WM_ACTIVATEAPP, WM_ACTIVATE) that
+this SetFocus sends.
 
 diff --git a/dlls/win32u/input.c b/dlls/win32u/input.c
 --- a/dlls/win32u/input.c
