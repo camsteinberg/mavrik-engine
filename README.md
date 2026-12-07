@@ -13,10 +13,11 @@ This is not CrossOver. It is built from the Wine sources CodeWeavers publishes
 
 ## Status
 
-- Current revision: [r13](https://github.com/camsteinberg/mavrik-engine/releases/tag/11.0-cx26.3.0-r13),
-  used by Mavrik 0.1.10. Both are in beta.
-- Wine 11.0 (CrossOver 26.3.0 sources) with the 44 patches in [`patches/`](patches/README.md). DXMT
-  built from source with two patches, for Direct3D 10 and 11. Direct3D 12 games use Apple's D3DMetal
+- Current revision: [r14](https://github.com/camsteinberg/mavrik-engine/releases/tag/11.0-cx26.3.0-r14),
+  used by Mavrik 0.1.28 and later. Both are in beta.
+- The recipe here is revision 15. It is not built or released yet.
+- Wine 11.0 (CrossOver 26.3.0 sources) with the 58 patches in [`patches/`](patches/README.md). DXMT
+  built from source with three patches, for Direct3D 10 and 11. Direct3D 12 games use Apple's D3DMetal
   ([below](#d3dmetal)).
 - Built for Intel (x86_64); on Apple silicon it runs under Rosetta 2. 32-bit Windows games run too.
   DXMT needs macOS 15 or later.
