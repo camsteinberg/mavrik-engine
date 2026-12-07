@@ -32,6 +32,9 @@ changes, setMacDrvState calls updateFullscreenWindows, before it miniaturizes th
 - Restore from the Dock or by Cmd-Tab (unminimizeWindowIfNoneVisible): windowDidDeminiaturize: leaves the window
   out while Windows still has it minimised; did_unminimize and SC_RESTORE (0047) clear WS_MINIMIZE, setMacDrvState
   clears the state and calls updateFullscreenWindows, which hides the Dock again.
+In every case the Dock and menu bar hide again only after Windows clears WS_MINIMIZE (macdrv_SetWindowStyle passes
+the style change to setMacDrvState); if the program refuses the restore, or its thread does not pump messages, they
+stay shown.
 No other code reads the state; no timer.
 
 Seen on The Sims 4 with the first form of this change (which took the two options off directly before
