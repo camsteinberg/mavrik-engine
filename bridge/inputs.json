@@ -3,7 +3,7 @@
  "bridge": {
   "name": "mavrik-steam-bridge",
   "revision": 2,
-  "engine": "built and gated against the engine scripts/build.sh made in the same work folder (cx26.3.0-r14: patch 0004 is the loader half of the bridge; 0007 to 0045 touch none of the bridge's files, and the bridge links that engine's ntdll.so, which 0007, 0018 to 0024, 0033 and 0037 change)"
+  "engine": "built and gated against the engine scripts/build.sh made in the same work folder (cx26.3.0-r15: patch 0004 is the loader half of the bridge; 0007 to 0058 touch none of the bridge's files, and the bridge links that engine's ntdll.so, which 0007, 0010, 0018, 0020, 0022 to 0024, 0026, 0032, 0033, 0037, 0051, 0053 and 0055 change)"
  },
  "inputs": {
   "proton-source": {
