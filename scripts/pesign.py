@@ -2,7 +2,8 @@
 """Give a Windows DLL an embedded Authenticode signature, and check one.
 
   pesign.py sign FILE SUBJECT   sign FILE in place with a key and certificate made for this run, then check it
-  pesign.py check FILE          check FILE's embedded signature: print what it holds, exit 1 on any problem
+  pesign.py check FILE          check FILE's embedded signature: print what it holds, exit 1 on any problem.
+                                It checks a signature of the shape `sign` writes and no other.
 
 Why the engine signs a file. NVIDIA's DLSS loader, which games carry in their own code, opens
 C:\\Windows\\System32\\nvngx.dll with CryptQueryObject and gives up on DLSS when the file has no embedded
@@ -45,10 +46,6 @@ OID_SPC_INDIVIDUAL = "1.3.6.1.4.1.311.2.1.21"
 OID_COMMON_NAME = "2.5.4.3"
 OID_CODE_SIGNING = "1.3.6.1.5.5.7.3.3"
 OID_SHA256 = "2.16.840.1.101.3.4.2.1"
-# The digests a signature read by `check` may use (Apple's signed nvngx-on-metalfx.dll uses SHA-1).
-DIGESTS = {"1.3.14.3.2.26": "sha1", OID_SHA256: "sha256", "2.16.840.1.101.3.4.2.2": "sha384",
-           "2.16.840.1.101.3.4.2.3": "sha512"}
-RSA_SIGNATURES = {OID_RSA: None, OID_SHA256_RSA: "sha256", "1.2.840.113549.1.1.5": "sha1"}
 KEY_BITS = 3072
 PUBLIC_EXPONENT = 65537
 VALIDITY = (b"261201000000Z", b"491231235959Z")  # UTCTime, as RFC 5280 asks for dates up to 2049
@@ -205,9 +202,9 @@ def new_key(bits=KEY_BITS):
             return p * q, pow(PUBLIC_EXPONENT, -1, (p - 1) * (q - 1))
 
 
-def digest_block(digest_oid, digest, size):
-    """PKCS#1 v1.5's signature block (RFC 8017, EMSA-PKCS1-v1_5) for a digest, size bytes long."""
-    info = seq(alg_id(digest_oid), tlv(0x04, digest))
+def digest_block(message, size):
+    """PKCS#1 v1.5's signature block (RFC 8017, EMSA-PKCS1-v1_5) for message's SHA-256, size bytes long."""
+    info = seq(alg_id(OID_SHA256), tlv(0x04, hashlib.sha256(message).digest()))
     if size < len(info) + 11:
         raise Problem("the RSA key is too short for the digest")
     return b"\x00\x01" + b"\xff" * (size - len(info) - 3) + b"\x00" + info
@@ -216,19 +213,23 @@ def digest_block(digest_oid, digest, size):
 def rsa_sign(key, message):
     n, d = key
     size = (n.bit_length() + 7) // 8
-    block = digest_block(OID_SHA256, hashlib.sha256(message).digest(), size)
+    block = digest_block(message, size)
     signature = pow(int.from_bytes(block, "big"), d, n).to_bytes(size, "big")
-    if not rsa_verifies(n, PUBLIC_EXPONENT, OID_SHA256, message, signature):
+    if not rsa_verifies(n, PUBLIC_EXPONENT, message, signature):
         raise Problem("the RSA signature just made does not verify")
     return signature
 
 
-def rsa_verifies(n, e, digest_oid, message, signature):
+def rsa_verifies(n, e, message, signature):
+    """True when signature is n and e's PKCS#1 v1.5 signature of message's SHA-256."""
     size = (n.bit_length() + 7) // 8
     if len(signature) != size or int.from_bytes(signature, "big") >= n:
         return False
-    digest = hashlib.new(DIGESTS[digest_oid], message).digest()
-    return pow(int.from_bytes(signature, "big"), e, n).to_bytes(size, "big") == digest_block(digest_oid, digest, size)
+    try:
+        block = digest_block(message, size)
+    except Problem:  # a key too short to hold the block signs nothing
+        return False
+    return pow(int.from_bytes(signature, "big"), e, n).to_bytes(size, "big") == block
 
 
 # ---------------------------------------------------------------- PE
@@ -238,16 +239,19 @@ def pe_fields(data):
     if len(data) < 0x40 or data[:2] != b"MZ":
         raise Problem("not an MZ file")
     pe = struct.unpack_from("<I", data, 0x3C)[0]
-    if data[pe:pe + 4] != b"PE\0\0":
+    if data[pe:pe + 4] != b"PE\0\0" or len(data) < pe + 26:
         raise Problem("no PE header")
     opt = pe + 24
     magic = struct.unpack_from("<H", data, opt)[0]
     if magic not in (0x10B, 0x20B):
         raise Problem(f"unknown optional header 0x{magic:x}")
     count_at = opt + (108 if magic == 0x20B else 92)
+    security_at = count_at + 4 + 4 * 8
+    if len(data) < security_at + 8:
+        raise Problem("the file ends inside its PE header")
     if struct.unpack_from("<I", data, count_at)[0] <= 4:
         raise Problem("the optional header has no security directory entry")
-    return opt + 64, count_at + 4 + 4 * 8
+    return opt + 64, security_at
 
 
 def image_digest(data, name, checksum_at, security_at, end):
@@ -374,78 +378,74 @@ def read_signature(data):
     if parts(image_type, 0x06)[0].oid() != OID_SPC_PE_IMAGE:
         raise Problem("the signed content does not describe a PE image")
     digest_alg, embedded = parts(digest_info, 0x30, 0x04)[:2]
-    digest_oid = parts(digest_alg, 0x06)[0].oid()
-    if digest_oid not in DIGESTS:
-        raise Problem(f"the image digest uses {digest_oid}, which this script does not know")
+    if parts(digest_alg, 0x06)[0].oid() != OID_SHA256:
+        raise Problem("the image digest is not SHA-256")
 
     signer = signers[0]
     s = signer.children()
     if len(s) < 6 or [x.tag for x in s[:3]] != [0x02, 0x30, 0x30] or s[3].tag != 0xA0:
         raise Problem("the signer has no signed attributes")
     issuer, serial = parts(s[1], 0x30, 0x02)[:2]
-    signer_digest = parts(s[2], 0x06)[0].oid()
-    signature_alg = parts(s[4], 0x06)[0].oid()
-    if s[5].tag != 0x04 or signer_digest not in DIGESTS or signature_alg not in RSA_SIGNATURES:
-        raise Problem(f"the signer uses digest {signer_digest} and signature {signature_alg}, not RSA with a known digest")
+    if s[5].tag != 0x04 or parts(s[2], 0x06)[0].oid() != OID_SHA256 or parts(s[4], 0x06)[0].oid() != OID_RSA:
+        raise Problem("the signer's signature is not RSA over SHA-256")
     attributes = {}
     for a in s[3].children(0x30):
         a_type, values = parts(a, 0x06, 0x31)[:2]
         attributes[a_type.oid()] = values.children()
 
-    # The signer's certificate, found by issuer and serial number.
-    signer_cert = None
-    for c in certs[0].children(0x30):
-        tbs = parts(c, 0x30, 0x30, 0x03)[0]
-        f = tbs.children()
-        i = 1 if f[0].tag == 0xA0 else 0
-        if f[i + 2].encoding == issuer.encoding and f[i].encoding == serial.encoding:
-            signer_cert = (c, tbs, f[i:])
-    if signer_cert is None:
-        raise Problem("no certificate in the signature matches the signer's issuer and serial number")
-    cert, tbs, f = signer_cert
+    # One certificate: the signer's, self-signed with SHA-256 and RSA.
+    cert_list = certs[0].children(0x30)
+    if len(cert_list) != 1:
+        raise Problem(f"the signature holds {len(cert_list)} certificates, not 1")
+    cert = cert_list[0]
+    tbs, cert_alg, cert_signature = parts(cert, 0x30, 0x30, 0x03)[:3]
+    f = parts(tbs, 0xA0, 0x02, 0x30, 0x30, 0x30, 0x30, 0x30)[1:]
+    if f[2].encoding != issuer.encoding or f[0].encoding != serial.encoding:
+        raise Problem("the certificate is not the one the signer names by issuer and serial number")
+    if f[2].encoding != f[4].encoding:
+        raise Problem("the certificate is not self-signed")
+    if parts(cert_alg, 0x06)[0].oid() != OID_SHA256_RSA or cert_signature.content[:1] != b"\0":
+        raise Problem("the certificate is not signed with SHA-256 and RSA")
     spki = parts(f[5], 0x30, 0x03)
     if parts(spki[0], 0x06)[0].oid() != OID_RSA or spki[1].content[:1] != b"\0":
-        raise Problem("the signer's certificate does not hold an RSA key")
+        raise Problem("the certificate does not hold an RSA key")
     n_item, e_item = parts(der(spki[1].content[1:]), 0x02, 0x02)[:2]
+    n = int.from_bytes(n_item.content, "big")
+    if n.bit_length() != KEY_BITS:
+        raise Problem(f"the certificate's key is {n.bit_length()} bits, not {KEY_BITS}")
     name = [x for rdn in f[4].children(0x31) for x in rdn.children(0x30)
             if parts(x, 0x06)[0].oid() == OID_COMMON_NAME]
     return {
-        "checksum_at": checksum_at, "table": table, "size": size, "digest_oid": digest_oid,
+        "checksum_at": checksum_at, "table": table, "size": size,
         "embedded": embedded.content, "indirect": indirect.content, "attributes": attributes,
-        "signed_attributes": b"\x31" + s[3].encoding[1:], "signer_digest": signer_digest,
-        "signature_alg": signature_alg, "signature": s[5].content,
-        "n": int.from_bytes(n_item.content, "big"), "e": int.from_bytes(e_item.content, "big"),
-        "self_signed": f[2].encoding == f[4].encoding, "cert": cert, "tbs": tbs,
+        "signed_attributes": b"\x31" + s[3].encoding[1:], "signature": s[5].content,
+        "n": n, "e": int.from_bytes(e_item.content, "big"),
+        "tbs": tbs.encoding, "cert_signature": cert_signature.content[1:],
         "subject": parts(name[0], 0x06, None)[1].content.decode("utf-8", "replace") if name else None,
     }
 
 
 def signature_problems(data):
     """([problems], read): an empty list when data's embedded signature is whole, its digests match the
-    file and the signer's RSA signature verifies with its certificate (and a self-signed certificate's own)."""
+    file, and the signer's and the self-signed certificate's RSA signatures verify."""
     try:
         r = read_signature(data)
     except (Problem, IndexError, ValueError, KeyError, struct.error) as e:
         return [str(e) if isinstance(e, Problem) else f"the signature does not parse ({e!r})"], None
     problems = []
     _, security_at = pe_fields(data)
-    if image_digest(data, DIGESTS[r["digest_oid"]], r["checksum_at"], security_at, r["table"]) != r["embedded"]:
+    if image_digest(data, "sha256", r["checksum_at"], security_at, r["table"]) != r["embedded"]:
         problems.append("the image digest in the signature is not the file's")
     content_types = [v.oid() for v in r["attributes"].get(OID_CONTENT_TYPE, []) if v.tag == 0x06]
     if content_types != [OID_SPC_INDIRECT]:
         problems.append("the signer's content type attribute is not SpcIndirectDataContent")
     message = [v.content for v in r["attributes"].get(OID_MESSAGE_DIGEST, []) if v.tag == 0x04]
-    if message != [hashlib.new(DIGESTS[r["signer_digest"]], r["indirect"]).digest()]:
+    if message != [hashlib.sha256(r["indirect"]).digest()]:
         problems.append("the signer's message digest is not the signed content's")
-    if not rsa_verifies(r["n"], r["e"], r["signer_digest"], r["signed_attributes"], r["signature"]):
+    if not rsa_verifies(r["n"], r["e"], r["signed_attributes"], r["signature"]):
         problems.append("the signer's RSA signature does not verify with its certificate")
-    if r["self_signed"]:
-        cert = parts(r["cert"], 0x30, 0x30, 0x03)
-        alg = parts(cert[1], 0x06)[0].oid()
-        if RSA_SIGNATURES.get(alg) is None or cert[2].content[:1] != b"\0" or not rsa_verifies(
-                r["n"], r["e"], next(k for k, v in DIGESTS.items() if v == RSA_SIGNATURES[alg]),
-                r["tbs"].encoding, cert[2].content[1:]):
-            problems.append("the self-signed certificate's own signature does not verify")
+    if not rsa_verifies(r["n"], r["e"], r["tbs"], r["cert_signature"]):
+        problems.append("the self-signed certificate's own signature does not verify")
     if struct.unpack_from("<I", data, r["checksum_at"])[0] != pe_checksum(data, r["checksum_at"]):
         problems.append("the PE checksum is not the file's")
     return problems, r
@@ -457,7 +457,7 @@ def sign(path, subject):
     before = open(path, "rb").read()
     try:
         after = signed(before, subject)
-    except Problem as e:
+    except (Problem, struct.error) as e:
         sys.exit(f"pesign.py: cannot sign {path}: {e}")
     if changed_outside_signature(before, after):
         sys.exit(f"pesign.py: signing {path} changed bytes outside the checksum and the security directory entry")
@@ -472,15 +472,14 @@ def sign(path, subject):
     os.chmod(tmp, os.stat(path).st_mode & 0o777)
     os.replace(tmp, path)
     print(f"signed {path}: {len(before)} bytes, now {len(after)}; {r['n'].bit_length()}-bit key, "
-          f"certificate \"{r['subject']}\", image digest {DIGESTS[r['digest_oid']]} {r['embedded'].hex()}")
+          f"certificate \"{r['subject']}\", image digest sha256 {r['embedded'].hex()}")
 
 
 def check(path):
     problems, r = signature_problems(open(path, "rb").read())
     if r:
         print(f"{path}: signature of {r['size']} bytes at {r['table']}; signer \"{r['subject']}\" "
-              f"({r['n'].bit_length()}-bit RSA{', self-signed' if r['self_signed'] else ''}); "
-              f"image digest {DIGESTS[r['digest_oid']]} {r['embedded'].hex()}")
+              f"({r['n'].bit_length()}-bit RSA, self-signed); image digest sha256 {r['embedded'].hex()}")
     for p in problems:
         print(f"{path}: {p}")
     if problems:
