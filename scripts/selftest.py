@@ -495,8 +495,10 @@ def run(engine, work):
 
     # dxmt: the engine's DXMT files and build record in a scratch engine, then one thing changed in each copy:
     # winemetal.dll without patch 0002's export (nvngx.dll in its place), winemetal.so naming the work folder,
-    # a build record listing another patch, and nvngx.dll without its signature or with one byte of its code
-    # changed after signing (the record then holds the changed file's sha256, as a build that made it would).
+    # a build record listing another patch, and nvngx.dll without its signature, with one byte of its code changed
+    # after signing, or with one byte of the signer's RSA signature changed (each changed file with its PE checksum
+    # made again, so only the signature check can fail it; the record then holds the changed file's sha256, as a
+    # build that made it would).
     def dxmt_engine(name):
         root = os.path.join(tmp, name)
         for f in ctx["inputs"]["inputs"]["dxmt-source"]["files"]:
@@ -541,15 +543,29 @@ def run(engine, work):
         struct.pack_into("<II", data, security_at, 0, 0)
         return data[:table]
 
+    def with_checksum(data):
+        checksum_at, _ = pesign.pe_fields(data)
+        struct.pack_into("<I", data, checksum_at, pesign.pe_checksum(bytes(data), checksum_at))
+        return data
+
     def changed_code(data):
         data[len(data) // 2] ^= 0xFF
-        return data
+        return with_checksum(data)
+
+    def changed_rsa(data):
+        signature = pesign.read_signature(bytes(data))["signature"]
+        at = bytes(data).index(signature)
+        data[at + len(signature) // 2] ^= 0xFF
+        return with_checksum(data)
 
     case(results, "dxmt", "nvngx.dll without its embedded signature", G.dxmt_check(dxmt_nvngx("dxmt-unsigned", unsigned), ctx)[0],
          r"nvngx\.dll: has no embedded signature")
-    case(results, "dxmt", "nvngx.dll with one byte changed after signing",
+    case(results, "dxmt", "nvngx.dll with one byte of its code changed after signing",
          G.dxmt_check(dxmt_nvngx("dxmt-changed", changed_code), ctx)[0],
-         r"nvngx\.dll: the (image digest in the signature|PE checksum) is not the file's")
+         r"nvngx\.dll: the image digest in the signature is not the file's$")
+    case(results, "dxmt", "nvngx.dll with one byte of the signer's RSA signature changed",
+         G.dxmt_check(dxmt_nvngx("dxmt-rsa", changed_rsa), ctx)[0],
+         r"nvngx\.dll: the signer's RSA signature does not verify with its certificate$")
 
     # d3d11's log checks, through the gate's own probe runner on the real engine (no window, display driver off): a
     # stand-in probe whose checks pass but whose output carries DXMT's presentation timeout line; and one whose output
