@@ -1,0 +1,53 @@
+Direct3D 9 reports a Windows 11 24H2 driver version, and NVIDIA's newest driver row is 581.08.
+
+This repository's change to wined3d's driver version data, to be offered to WineHQ. It changes data only: the
+first field Wine reports on Windows 10 and later moves from 31 (Windows 11 22H2, WDDM 3.1) to 32 (Windows 11 24H2,
+WDDM 3.2), and the row for current NVIDIA cards moves from 531.18 (15.3118) to 581.08 (15.8108, 19 August 2025),
+the same kind of update as upstream's 733913543 (Evan Tang, "wined3d: Update reported driver versions.").
+
+Deadlock (Source 2) reads the driver version from Direct3D 9 (GetAdapterIdentifier's DriverVersion) and the vendor
+from Direct3D 11. For an NVIDIA vendor it wants at least 32.0.15.8108, for AMD at least 31.0.24027.1012, compared
+field by field; below that it shows "Graphics driver is out of date". DXMT reports NVIDIA's vendor when its NVIDIA
+extension is on, so DLSS brought the warning. Wine today reports 31.0.15.3118 for a current NVIDIA card and
+31.0.23013.1023 for a current AMD card; both are below the game's minimum. With this patch they are 32.0.15.8108 and
+32.0.23013.1023. Intel's row becomes 32.0.101.4577. Every other row keeps its last two fields; only its first field
+moves from 31 to 32, as it moved from 26 to 31 in 733913543.
+
+On Apple's OpenGL (GL_VENDOR "Apple", no PCI ids from the Mac driver) wined3d does not know the card and reports
+an NVIDIA GeForce 8800 GTX, whose row is 13.4052, so Direct3D 9 says 32.0.13.4052. That meets AMD's minimum but not
+NVIDIA's. A game that needs the NVIDIA number gets it when wined3d's existing card setting names a current NVIDIA
+card, for example WINE_D3D_CONFIG="VideoPciVendorID=0x10de,VideoPciDeviceID=0x2882" (GeForce RTX 4060); this patch
+does not change which card is reported.
+
+Upstream status: Wine master (12.0-rc2, 2026-12-11) still reports 31 and 531.18.
+
+diff --git a/dlls/wined3d/directx.c b/dlls/wined3d/directx.c
+index c9b8bde..8c1123c 100644
+--- a/dlls/wined3d/directx.c
++++ b/dlls/wined3d/directx.c
+@@ -242,6 +242,7 @@ ULONG CDECL wined3d_decref(struct wined3d *wined3d)
+  * 27 -> Windows 10 May 2020 Update - WDDM 2.7
+  * 30 -> Windows 11 21H2 - WDDM 3.0
+  * 31 -> Windows 11 22H2 - WDDM 3.1
++ * 32 -> Windows 11 24H2 - WDDM 3.2
+  *
+  * "y" is the maximum Direct3D version / feature level the driver supports.
+  * 11 -> 6
+@@ -318,7 +319,7 @@ static const struct driver_version_information driver_version_table[] =
+     {DRIVER_NVIDIA_GEFORCE6,    DRIVER_MODEL_NT6X,  "nvd3dum.dll",     13,  783},
+     {DRIVER_NVIDIA_GEFORCE8,    DRIVER_MODEL_NT6X,  "nvd3dum.dll",     13, 4052},
+     {DRIVER_NVIDIA_FERMI,       DRIVER_MODEL_NT6X,  "nvd3dum.dll",     13, 9135},
+-    {DRIVER_NVIDIA_KEPLER,      DRIVER_MODEL_NT6X,  "nvd3dum.dll",     15, 3118}, /* 531.18 */
++    {DRIVER_NVIDIA_KEPLER,      DRIVER_MODEL_NT6X,  "nvd3dum.dll",     15, 8108}, /* 581.08 */
+ 
+     /* Red Hat */
+     {DRIVER_REDHAT_VIRGL,       DRIVER_MODEL_GENERIC, "virgl.dll",      0,    0},
+@@ -808,7 +809,7 @@ bool wined3d_driver_info_init(struct wined3d_driver_info *driver_info,
+                 break;
+ 
+             case 10:
+-                driver_os_version = 31;
++                driver_os_version = 32;
+                 driver_model = DRIVER_MODEL_NT6X;
+                 break;
+ 
