@@ -25,6 +25,14 @@ build is Mavrik's. Every compiler gets `-ffile-prefix-map`, so no build path lan
 engine's `build-info.json` records the commit, the version string, each patch and each file's SHA-256, and
 the `dxmt` gate checks the engine against that record.
 
+`nvngx.dll` (DLSS on MetalFX) is then signed by `scripts/pesign.py`. NVIDIA's DLSS loader, which games
+carry in their own code, gives up on DLSS when `C:\Windows\System32\nvngx.dll` has no embedded
+Authenticode signature, and Wine copies the engine's file there. The signature claims no trust: each build
+makes a new RSA key, kept only in memory, and a self-signed certificate named "mavrik-engine nvngx (not a
+trust claim)", which nothing trusts. It only makes the file well-formed for the loader's check, and there is
+no secret to keep. So this one file differs between two builds of the same recipe, in its checksum and its
+certificate table, and the record holds the signed file's SHA-256. The `dxmt` gate checks the signature.
+
 Not built: 32-bit DXMT (the CI's `gcc-release-x86-windows-cross` job). It would move 32-bit Direct3D 11
 games off Wine's own d3d11, a change to be measured on its own.
 

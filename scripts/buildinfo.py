@@ -107,7 +107,8 @@ def keys(inputs_path):
     llvm = digest(pins["dxmt-llvm-source"], pins["dxmt-llvm-cmake"], pins["dxmt-source"]["deployment_target"],
                   pins["ninja"], unix_tools)
     dxmt = digest(pins["dxmt-source"], pins["dxmt-wine"], pins["meson"], pins["ninja"], llvm, unix_tools, pe_tools,
-                  os.path.join(s, "build-dxmt.sh"), *patches(os.path.join("dxmt", "patches")))
+                  os.path.join(s, "build-dxmt.sh"), os.path.join(s, "pesign.py"),
+                  *patches(os.path.join("dxmt", "patches")))
     cx = pins["crossover-sources"]["version"]
     version = f"cx{cx}-r{doc['engine']['revision']}"
     print(f"downloads=downloads-{downloads}")

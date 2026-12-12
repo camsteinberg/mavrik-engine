@@ -9,12 +9,16 @@
 #   2. DXMT's source unpacked into /tmp/mavrik-engine-dxmt-src (SRC_ROOT), each patch applied in order (no
 #      fuzz, no offset; any other result stops the build). Apple's Metal compiler writes each shader's real
 #      source path into the AIR that winemetal.so embeds and takes no prefix map, so the source sits at this
-#      fixed place: the files then name no machine's folders and come out the same on any Mac.
+#      fixed place: the files then name no machine's folders and come out the same on any Mac (but for
+#      nvngx.dll's signature, step 5).
 #   3. DXMT's version string. Its meson asks `git describe --always`, which the source archive cannot
 #      answer, so a stand-in `git` on PATH answers <commit, 10 characters>-mavrik.<number of patches>: the
 #      HUD and DXMT's log then name the commit and that the build carries Mavrik's patches.
 #   4. meson setup, compile and install with the CI's options (dxmt-source meson_options), linked
 #      against 3Shain's Wine 8.16 (dxmt-wine), with the CI's macOS target (dxmt-source deployment_target).
+#   5. nvngx.dll signed (pesign.py): a game's DLSS loader gives up on DLSS when that file has no embedded
+#      signature. The key and the self-signed certificate are new at each build and claim no trust, so this one
+#      file's signature differs from build to build; .build/dxmt.json hashes the signed file.
 # Every compiler gets -ffile-prefix-map=WORK/=, so no build path lands in the files (the Metal shaders: step 2). Called by build.sh after
 # the toolchain step (DEVELOPER_DIR, PATH with Homebrew's mingw-w64 and CMake already set). A finished
 # WORK/dxmt-install holds the build's key in .stamp and is skipped by the next build with the same key.
@@ -22,7 +26,7 @@
 # .build/winemetal_unix.c is the patched source the winemac gate reads.
 set -euo pipefail
 
-[ $# -eq 1 ] || { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -eq 1 ] || { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(cd "$1" && pwd)"
 S="$REPO/scripts"
@@ -137,6 +141,7 @@ chmod +x "$SHIM/git"
     meson compile -C "$B"
     meson install -C "$B"
 )
+python3 "$S/pesign.py" sign "$I/x86_64-windows/nvngx.dll" "mavrik-engine nvngx (not a trust claim)"
 mkdir -p "$I/.build"
 cp "$D/src/winemetal/unix/winemetal_unix.c" "$I/.build/winemetal_unix.c"
 grep -q "\"$version\"" "$B/version.h" || { echo "::error::DXMT's version.h does not say $version"; cat "$B/version.h"; exit 1; }
