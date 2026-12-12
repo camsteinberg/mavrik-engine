@@ -10,11 +10,13 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
 
 import gates as G
+import pesign
 
 # When the self-test started: it stops at the first syspolicyd crash report written since (gates.py,
 # syspolicyd_stop), so it starts no more programs that would wait on syspolicyd.
@@ -493,7 +495,8 @@ def run(engine, work):
 
     # dxmt: the engine's DXMT files and build record in a scratch engine, then one thing changed in each copy:
     # winemetal.dll without patch 0002's export (nvngx.dll in its place), winemetal.so naming the work folder,
-    # and a build record listing another patch.
+    # a build record listing another patch, and nvngx.dll without its signature or with one byte of its code
+    # changed after signing (the record then holds the changed file's sha256, as a build that made it would).
     def dxmt_engine(name):
         root = os.path.join(tmp, name)
         for f in ctx["inputs"]["inputs"]["dxmt-source"]["files"]:
@@ -520,6 +523,33 @@ def run(engine, work):
     json.dump(info, open(os.path.join(bad, "build-info.json"), "w"))
     case(results, "dxmt", "a build record naming a patch the recipe does not have", G.dxmt_check(bad, ctx)[0],
          r"built with patches")
+
+    def dxmt_nvngx(name, change):
+        root = dxmt_engine(name)
+        path = os.path.join(root, "lib", "wine", G.DXMT_SIGNED)
+        data = change(bytearray(open(path, "rb").read()))
+        os.remove(path)
+        open(path, "wb").write(data)
+        info = json.load(open(os.path.join(root, "build-info.json")))
+        info["dxmt"]["files"][G.DXMT_SIGNED] = G.sha256_file(path)
+        json.dump(info, open(os.path.join(root, "build-info.json"), "w"))
+        return root
+
+    def unsigned(data):
+        _, security_at = pesign.pe_fields(data)
+        table = struct.unpack_from("<I", data, security_at)[0]
+        struct.pack_into("<II", data, security_at, 0, 0)
+        return data[:table]
+
+    def changed_code(data):
+        data[len(data) // 2] ^= 0xFF
+        return data
+
+    case(results, "dxmt", "nvngx.dll without its embedded signature", G.dxmt_check(dxmt_nvngx("dxmt-unsigned", unsigned), ctx)[0],
+         r"nvngx\.dll: has no embedded signature")
+    case(results, "dxmt", "nvngx.dll with one byte changed after signing",
+         G.dxmt_check(dxmt_nvngx("dxmt-changed", changed_code), ctx)[0],
+         r"nvngx\.dll: the (image digest in the signature|PE checksum) is not the file's")
 
     # d3d11's log checks, through the gate's own probe runner on the real engine (no window, display driver off): a
     # stand-in probe whose checks pass but whose output carries DXMT's presentation timeout line; and one whose output

@@ -45,7 +45,9 @@ The gates:
                 commit with this repository's dxmt/patches (build-info.json's record, file by file);
                 d3d11.dll carries the version string <commit>-mavrik.<patches>; winemetal.dll exports the
                 pinned number of names, with patch 0002's MetalDrawable_signalEventWhenPresented, which
-                d3d11.dll imports; winemetal.so's macOS target is the pinned one; none of the seven files
+                d3d11.dll imports; winemetal.so's macOS target is the pinned one; nvngx.dll carries an
+                embedded signature whose digests match the file and whose RSA signatures verify (pesign.py
+                check: a game's DLSS loader gives up on DLSS without one); none of the seven files
                 names the work folder, the recipe or the home folder
   d3d11         a Windows program draws through Direct3D 11 on a visible window: DXMT's device,
                 60 frames presented into its Metal view, 120 more under vsync (SyncInterval 1) at 50
@@ -164,6 +166,7 @@ import unicodedata
 from assemble import (EPIC_STANDIN, GAME_MODE_KEYS, LOADER_BUNDLE, LOADER_BUNDLE_EXE, LOADER_BUNDLE_NO_GAME_MODE,
                       LOADER_BUNDLE_NO_GAME_MODE_EXE, NOT_CARRIED, OPENED_BY, loader_bundle_plist,
                       sha256 as sha256_file)
+from pesign import signature_problems
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -421,6 +424,8 @@ def gate_winemac(engine, ctx):
 
 # The export patch 0002 adds to winemetal.dll, which d3d11.dll must import.
 DXMT_PRESENTED_EXPORT = "MetalDrawable_signalEventWhenPresented"
+# The file build-dxmt.sh signs: a game's DLSS loader refuses it without an embedded signature.
+DXMT_SIGNED = "x86_64-windows/nvngx.dll"
 
 
 def pe_exports(path):
@@ -444,8 +449,8 @@ def macho_minos(path):
 
 def dxmt_check(engine, ctx):
     """(problems, notes): the engine's DXMT files are the ones build-dxmt.sh made from the pinned source and
-    this repository's patches, with the version string, the export patch 0002 adds, the macOS target and
-    no build path."""
+    this repository's patches, with the version string, the export patch 0002 adds, the macOS target,
+    nvngx.dll's embedded signature and no build path."""
     pin = ctx["inputs"]["inputs"]["dxmt-source"]
     problems = []
     try:
@@ -479,6 +484,9 @@ def dxmt_check(engine, ctx):
                         f"pinned {pin['winemetal_exports']} with it")
     if os.path.isfile(d3d11) and DXMT_PRESENTED_EXPORT not in pe_imports(d3d11, "winemetal.dll"):
         problems.append(f"d3d11.dll does not import {DXMT_PRESENTED_EXPORT} from winemetal.dll")
+    signed = os.path.join(lib, DXMT_SIGNED)
+    if os.path.isfile(signed):
+        problems += [f"lib/wine/{DXMT_SIGNED}: {p}" for p in signature_problems(open(signed, "rb").read())[0]]
     so = os.path.join(lib, "x86_64-unix", "winemetal.so")
     minos = macho_minos(so) if os.path.isfile(so) else None
     if minos != pin["deployment_target"]:
@@ -493,7 +501,8 @@ def dxmt_check(engine, ctx):
                 problems.append(f"lib/wine/{f} contains {', '.join(hits)}")
     notes = [f"DXMT {pin['commit'][:10]} from its pinned source with {', '.join(p['file'] for p in have)}",
              f"version {version} in d3d11.dll", f"winemetal.dll exports {len(exports)} names with {DXMT_PRESENTED_EXPORT}, "
-             f"which d3d11.dll imports", f"winemetal.so needs macOS {minos}", "no build or home path in its 7 files"]
+             f"which d3d11.dll imports", f"winemetal.so needs macOS {minos}", f"{os.path.basename(DXMT_SIGNED)} signed",
+             "no build or home path in its 7 files"]
     return problems, notes
 
 

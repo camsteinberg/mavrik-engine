@@ -36,7 +36,8 @@ property the case breaks):
   repository's DXMT patches (the build record, file by file); `d3d11.dll` carries the version string
   `<commit>-mavrik.<patches>`; `winemetal.dll` exports the pinned number of names, with patch 0002's
   `MetalDrawable_signalEventWhenPresented`, which `d3d11.dll` imports; `winemetal.so` needs macOS 15.0;
-  none of the seven names the work folder, the recipe or the home folder.
+  `nvngx.dll` carries an embedded signature whose digests match the file and whose RSA signatures verify
+  (`pesign.py`); none of the seven names the work folder, the recipe or the home folder.
 - **d3d11**: a small Windows program ([`tools/d3d11probe.c`](../tools/d3d11probe.c)) draws through
   Direct3D 11 on a visible window, as a game does: DXMT's device, 60 frames presented into its Metal
   view, 120 more under vsync at 50 or more a second with no presentation wait given up (DXMT patch
