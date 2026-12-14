@@ -1,7 +1,8 @@
 DXMT: count SyncInterval in display refreshes when a frame rate limit is set; the limit is a floor on top.
 
 This repository's change. It is not offered to DXMT as a pull request; the finding goes to DXMT as an issue. Made
-against DXMT f0f9000034 (v0.81-rc.0) with 0001 and 0002.
+against DXMT f0f9000034 (v0.81-rc.0) with 0001 and 0002. Its hunk is moved nine lines down to match 4cab557bd3,
+where ca4f7fb186 adds lines above it; the change is the same.
 
 With d3d11.preferredMaxFrameRate set, DXMT divided the game's SyncInterval by the limit instead of the display's
 refresh rate: the minimum time between presents was max(SyncInterval/limit, 1/limit). A game that asks for
@@ -20,10 +21,10 @@ the same limit holds 59.76 fps, as before. The measured build also carried a tes
 does not run while a frame rate limit is set; this patch alone, without it, is not yet measured.
 
 diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
-index 0b35b13..de165f8 100644
+index 4ff19f0..a2011cb 100644
 --- a/src/d3d11/d3d11_swapchain.cpp
 +++ b/src/d3d11/d3d11_swapchain.cpp
-@@ -766,11 +766,14 @@ public:
+@@ -775,11 +775,14 @@ public:
        return hr;
      }
  

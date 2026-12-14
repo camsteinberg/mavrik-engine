@@ -2,7 +2,8 @@ DXMT: count the frame latency limit to presentation when vsync or a frame cap ho
 
 This repository's change. It is not offered to DXMT as a pull request; the finding and the numbers go to DXMT
 as an issue. Made against DXMT 3b252590cb with 0001; applies unchanged at f0f9000034 (v0.81-rc.0), where only b09855e
-touches one of its files, three lines below its hunks.
+touches one of its files, three lines below its hunks. At 4cab557bd3 (v0.81 and one commit) ca4f7fb186 adds nine
+lines above its swap chain hunks, which are moved to match; the change is the same.
 
 DXMT's frame latency limit (3 frames by default) counts a frame as done when its GPU work finishes. Under vsync or a
 frame cap, finished frames then wait in Core Animation's three drawables for their turn on screen, and that wait was
@@ -24,10 +25,10 @@ presented. Measured: 2.44 frames less with this change against the same build wi
 Not here: releasing the waitable swapchain's object at presentation (it needs a helper thread) and a latency sleep.
 
 diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
-index 86cf466..ba3911c 100644
+index e32145f..4ff19f0 100644
 --- a/src/d3d11/d3d11_swapchain.cpp
 +++ b/src/d3d11/d3d11_swapchain.cpp
-@@ -775,13 +775,15 @@ public:
+@@ -784,13 +784,15 @@ public:
      auto &cmd_queue = device_->GetDXMTDevice().queue();
      auto chunk = cmd_queue.CurrentChunk();
      chunk->signal_frame_latency_fence_ = cmd_queue.CurrentFrameSeq();
@@ -44,7 +45,7 @@ index 86cf466..ba3911c 100644
          sync_state = SyncFrame(++presentation_count_),
          upscaled = upscaled_backbuffer_->texture(),
          scaler = this->metalfx_scaler, state = presenter->synchronizeLayerProperties()
-@@ -793,17 +795,17 @@ public:
+@@ -802,17 +804,17 @@ public:
          scaler_info.output_width = upscaled->width();
          scaler_info.output_height = upscaled->height();
          ctx.upscale(backbuffer, upscaled, scaler);
