@@ -137,7 +137,7 @@ repository's issues, and removes CrossOver's names from the places a player coul
   for 0018), and the build follows
   its shape (pinned CrossOver sources, an Intel runner, mingw-w64 gcc, Mono and Gecko unpacked).
 - [winecx-gptk](https://github.com/frankea/winecx-gptk), whose list of build gates showed which
-  checks a shipped engine needs. Nothing is copied from it.
+  checks a shipped engine needs. Patch 0062 is its MSync fix, unchanged (Adam Franke).
 - Gcenx, whose macOS Wine builds showed the configure options and the libraries a Mac engine needs.
 - Valve, for Proton's Steam bridge: patches 0004 and 0005 are Valve's loader change and makedep line
   from ValveSoftware/wine (`proton_11.0`), ported to this tree.
