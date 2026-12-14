@@ -26,18 +26,18 @@ Now:
   take the same path as before; only 1 counts as internal (also for the desktop window line). internal is already an
   int in the protocol; no protocol change.
 
-Seen on a two-program lab probe (A takes the foreground, starts B; B shows WB and takes the foreground; then A makes
+Seen with two test programs (A takes the foreground, starts B; B shows WB and takes the foreground; then A makes
 WA with a child edit WAc, shows WA with SW_SHOWNA, waits 3 s with no input and calls SetFocus(WAc)):
 | case | before this patch | with this patch |
 | plain | set_foreground_window hwnd WA, internal 0 -> ret 1, previous WB; B deactivated; foreground WA | internal 2 -> ret 0; A's active window WA, focus WAc; B not deactivated; foreground WB |
 | a SendInput click on WA just before the SetFocus | ret 1, foreground WA | internal 2 -> ret 1, foreground WA |
 | A has made no checked request of its own (A0 shown with SW_SHOWNA) | ret 1, foreground WA | internal 2 -> ret 0, foreground WB |
 | then B takes the foreground again and A, with no input, calls SetForegroundWindow(WA) | ret 1 | ret 1 |
-The last error after a refused focus request read 0 on the probe (runs focus3b-f1-plain1 and focus3c-f1-plain1);
+The last error after a refused focus request read 0 in the test (runs focus3b-f1-plain1 and focus3c-f1-plain1);
 that is not guaranteed by the code.
 The first form of this patch, which let a SetFocus request use the process's pass, gave ret 1 in the third case and
 ret 0 in the fourth.
-The mavrik lab's minimise runs (a helper program taking the foreground with SetForegroundWindow; a titled window
+Mavrik's minimise test runs (a helper program taking the foreground with SetForegroundWindow; a titled window
 minimised and restored) were unchanged. Wine's user32 win and input tests, built alone from this tree, gave the same
 results with and without this change: win ran 69004 tests with 16 failures, the same lines both times; input gave
 identical summaries. input.c's test_SetFocus_process passed, but it runs as a child of the foreground process and so
@@ -46,7 +46,7 @@ does not reach the refusal path.
 Seen on The Sims 4 with the EA app, three starts on the first form of this patch (before the narrowing above): the
 EA app's SetFocus request got internal 2 -> ret 0 at 18, 38 and 50 s after the game took the foreground, and the
 game never left the front by itself. The EA app's pass was already spent before its SetFocus in all three starts.
-One more start of the owner's real Sims 4 on this form (recipe commit 4921e45): the EA app's SetFocus request was
+One more start of The Sims 4 on this form (recipe commit 4921e45): the EA app's SetFocus request was
 refused at 30 s, and the game stayed in front.
 
 Known, read in review, seen on no game:
@@ -55,7 +55,7 @@ Known, read in review, seen on no game:
 - A program keeps its one first request for SetForegroundWindow (SetFocus no longer uses it), so one later
   SetForegroundWindow from the background can still be let through.
 
-Not carried: upstream 9043d6979b and de6af73849 (wine-11.1); the probe passed without them.
+Not carried: upstream 9043d6979b and de6af73849 (wine-11.1); the test passed without them.
 
 Not tested: whether Windows sends a background thread the activation messages (WM_ACTIVATEAPP, WM_ACTIVATE) that
 this SetFocus sends.

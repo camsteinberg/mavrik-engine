@@ -34,7 +34,7 @@ hides, under the window data lock. A plain run with one swap chain never takes t
   event's handler relies on.
 - OpenGL and Vulkan surfaces are unchanged (their objects build byte for byte as before).
 
-Measured on Mavrik's Direct3D 11 lab probe, in a window, in front. The game clears to a new colour each second from a
+Measured on Mavrik's Direct3D 11 test program, in a window, in front. The game clears to a new colour each second from a
 fixed list; a capture every 2 s (ScreenCaptureKit) counts as live when it shows the colour due during that capture:
 
 | case | sequence | today: live picture | with this change |

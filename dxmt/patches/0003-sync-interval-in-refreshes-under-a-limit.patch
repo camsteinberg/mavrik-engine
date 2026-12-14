@@ -14,9 +14,9 @@ at RestoreDisplayMode), SyncInterval keeps counting in units of the limit, as be
 of 120, SyncInterval 2 stays at 60 fps after leaving exclusive full screen instead of rising to 120. A display mode
 stored with a refresh rate of 0 counts as unknown, so SyncInterval 0 never divides 0 by 0.
 
-Measured on Mavrik's Direct3D 11 lab probe, 120 Hz built-in display, limit 60, 30 s each: SyncInterval 2 ran 29.85 fps
+Measured on Mavrik's Direct3D 11 test program, 120 Hz built-in display, limit 60, 30 s each: SyncInterval 2 ran 29.85 fps
 (97.7% of intervals on 33.33 ms) without this change and 59.73 fps (96.8% on 16.67 ms) with it. SyncInterval 1 under
-the same limit holds 59.76 fps, as before. The measured build also carried a lab patch for automatic pacing, which
+the same limit holds 59.76 fps, as before. The measured build also carried a test-only patch for automatic pacing, which
 does not run while a frame rate limit is set; this patch alone, without it, is not yet measured.
 
 diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp

@@ -42,7 +42,7 @@ Seen on The Sims 4 with the first form of this change (which took the two option
 the game, drawing, without a click (did_unminimize, the foreground set by 0047, SW_RESTORE). This form is the same at
 that call and adds the order-in path and the animation.
 
-Measured with this form on Mavrik's Direct3D 11 lab probe (a colour per second from a fixed list, a capture each
+Measured with this form on Mavrik's Direct3D 11 test program (a colour per second from a fixed list, a capture each
 second), against today's engine:
 | case | today | with this change |
 | the game's sequence: topmost covering popup in DXGI full screen, another program takes the foreground, the probe leaves full screen and minimises, then restores itself 5 s later | stays on screen, empty, menu bar hidden; no windowDidMiniaturize: | in the Dock with the menu bar shown; back drawing the colour due, menu bar hidden again |
