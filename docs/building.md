@@ -22,9 +22,9 @@ bash scripts/pack.sh WORK       # the .tar.xz and its .sha256
   workflow) and uploads the engine, its checksum and the gate results as the run's artifact. It has
   never completed a run, so treat it as untested.
 
-Every release so far, revisions 3 to 14, was built on my Mac by these scripts and passed every gate
-and self-test row the recipe had at the time (13 gates at revision 3, 23 at revision 14). Each release
-carries its gate results and its build record. Revision 15, the recipe here, is not built or released
+Every release so far, revisions 3 to 15, was built on my Mac by these scripts and passed every gate
+and self-test row the recipe had at the time (13 gates at revision 3, 23 at revision 15). Each release
+carries its gate results and its build record. Revision 16, the recipe here, is not built or released
 yet.
 
 ## Inputs
