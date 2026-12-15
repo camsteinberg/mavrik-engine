@@ -1,0 +1,89 @@
+A fast mouse no longer fills a small DirectInput buffer between two reads.
+
+This repository's change to dinput (dinput and dinput8 are built from the same file), a follow-up to 0061.
+
+The fault: a mouse that reports hundreds of times a second fills a small DirectInput buffer between two reads, and
+dinput then drops every event until the next read, button presses and releases included. Wine's Mac driver used to
+hand a game one sum of the mouse's movement per frame, which hid this; since 0061 each report arrives on its own, as
+on Windows. Quake III Arena takes its mouse buttons and wheel from a 16-entry buffer (code/win32/win_input.c in its
+published source); Enemy Territory, when set to use DirectInput (in_mouse 2), takes its movement from one as well
+(src/win32/win_input.c). Measured with a test program, 16 entries read 60 times a second, and a mouse sending about 600
+reports a second: with 0061 alone the buffer held 92% of the movement in straight strokes and 67% in circles, and
+overflowed in 1,160 of 2,337 frames; before 0061 it lost nothing.
+
+Now, once the system mouse's buffer is half full, an X or Y movement is added to the newest waiting movement of the
+same axis, if no button or wheel event came after that one. The entry keeps its place, time and sequence number; in
+absolute mode it takes the new value. A button or wheel event always ends the sum, so order is kept. A buffer that is
+less than half full, the keyboard and every other device work as before.
+
+A game that does not read for a while, on a loading screen for example, does not get all that movement as one jump: an
+entry that has waited a quarter of a second takes no more, the movement is dropped and the overflow is reported as
+before. Buttons and the wheel still go in while there is room, so a button let go during a long frame is not missed;
+for that, only a full buffer turns an event away now, not an overflow reported earlier. For other devices that is the
+same thing: only a full buffer reports an overflow, and only a read makes room, which also clears the report.
+
+What fits: with n entries, 3 or more, half is (n - 1) / 2 rounded down. Nothing is lost, at any report rate, while the
+game empties the buffer at least every quarter of a second and no more than (n - 2 - half) / 3 button and wheel events
+arrive in between: 2 for 16 entries, 5 for 32. With more, an overflow is still possible and is reported as before.
+
+One limit: a game that looks at the waiting events without taking them (DIGDD_PEEK) and then removes that number of
+them unread can miss a movement added in between.
+
+Windows reports an overflow where this patch makes room: Wine's own test (test_sys_mouse in
+dlls/dinput/tests/device8.c) expects one from a 5-entry buffer after three moves, and the same sequence run offline no
+longer gives it. So this is not for WineHQ as it stands. Wine master and Valve's Wine (proton_11.0) have no such fix.
+
+Checked offline, with the functions taken from this file and driven by random reports, reads and buffer sizes from 1
+to 1024 entries: movement, button events and their order as above, the worst case for every size from 3 to 1024
+entries, 10 seconds without a read, absolute mode, a data format with no Y axis, and other devices. The code without
+this patch fails, and so do seven copies with one part broken on purpose. Applies after 0001 to 0062 with no fuzz and
+no offset. Not yet run in a game.
+
+diff --git a/dlls/dinput/device.c b/dlls/dinput/device.c
+index 31240d0..97be2af 100644
+--- a/dlls/dinput/device.c
++++ b/dlls/dinput/device.c
+@@ -436,6 +436,33 @@ static BOOL load_mapping_settings( struct dinput_device *This, LPDIACTIONFORMATW
+     return mapped > 0;
+ }
+ 
++/* mavrik: once the queue is half full, a mouse's move is added to the newest move of the same axis, if no button
++ * or wheel event came after that one, so a fast mouse cannot fill a small queue between two reads. A move that has
++ * waited a quarter of a second takes no more: the game is not reading, and would get it all as one jump. */
++static BOOL merge_mouse_move( struct dinput_device *This, int index, DWORD data, DWORD time )
++{
++    const DIOBJECTDATAFORMAT *objs = This->user_format.rgodf;
++    int len = This->queue_len, pos = This->queue_head;
++
++    if (index > 1 || !IsEqualGUID( &This->guid, &GUID_SysMouse )) return FALSE;
++    if ((pos - This->queue_tail + len) % len < (len - 1) / 2) return FALSE;
++
++    while (pos != This->queue_tail)
++    {
++        DIDEVICEOBJECTDATA *event = This->data_queue + (pos = (pos + len - 1) % len);
++
++        if (event->dwOfs == objs[index].dwOfs)
++        {
++            if (time - event->dwTimeStamp > 250) This->overflow = TRUE;
++            else if (This->user_format.dwFlags & DIDF_ABSAXIS) event->dwData = data;
++            else event->dwData += data;
++            return TRUE;
++        }
++        if (!objs[!index].dwType || event->dwOfs != objs[!index].dwOfs) break;
++    }
++    return FALSE;
++}
++
+ void queue_event( IDirectInputDevice8W *iface, int index, DWORD data, DWORD time, DWORD seq )
+ {
+     static ULONGLONG notify_ms = 0;
+@@ -451,7 +478,8 @@ void queue_event( IDirectInputDevice8W *iface, int index, DWORD data, DWORD time
+         notify_ms = time_ms;
+     }
+ 
+-    if (!This->queue_len || This->overflow || !user_obj->dwType) return;
++    if (!This->queue_len || !user_obj->dwType) return;
++    if (merge_mouse_move( This, index, data, time )) return;
+ 
+     next_pos = (This->queue_head + 1) % This->queue_len;
+     if (next_pos == This->queue_tail)
