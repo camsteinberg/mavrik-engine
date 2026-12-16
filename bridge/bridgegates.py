@@ -22,6 +22,7 @@ The gates:
                  lsteamclient files are labelled lsteamclient (the Steamworks SDK licence) and
                  steam.exe steam-helper (BSD-3-Clause), never wine
   buildpaths     no file carries the build machine's work or recipe folder
+  weakimports    no weak import from macOS that is not on the engine gates' reviewed list (gates.py)
   steamredirect  the engine's loader with the real lsteamclient: on an APFS clone of the engine with
                  the bridge's files added (as a launcher adds them), a Windows program in each half
                  loads a stand-in steamclient DLL, its export jumps into lsteamclient, whose Windows
@@ -150,6 +151,11 @@ def gate_buildpaths(bridge, ctx):
     return not problems, f"{count} files, none names {' or '.join(needles)}", problems
 
 
+def gate_weakimports(bridge, ctx):
+    problems, files, kept, _ = G.weak_import_problems(bridge)
+    return not problems, f"{files} Mach-O files read; {kept} weak imports from macOS on the reviewed list", problems
+
+
 def probes(work):
     """For each half, a folder holding bridgeprobeNN.exe and the stand-in steamclient DLL beside it."""
     src = os.path.join(HERE, "tools", "bridgeprobe.c")
@@ -217,7 +223,8 @@ def gate_steamredirect(bridge, ctx):
 
 
 GATES = [("files", gate_files), ("calltables", gate_calltables), ("unsigned", gate_unsigned), ("links", gate_links),
-         ("licences", gate_licences), ("buildpaths", gate_buildpaths), ("steamredirect", gate_steamredirect)]
+         ("licences", gate_licences), ("buildpaths", gate_buildpaths), ("weakimports", gate_weakimports),
+         ("steamredirect", gate_steamredirect)]
 
 
 def context(work):
@@ -330,6 +337,14 @@ def selftest_cases(bridge, ctx, tmp):
     open(os.path.join(bad, "NOTICE.txt"), "a").write(f"built in {ctx['work']}/bridge/wine-build\n")
     T.case(results, "buildpaths", "NOTICE.txt naming the work folder", G.buildpath_problems(bad, G.build_paths(ctx))[0],
            r"^NOTICE\.txt contains ")
+
+    # weakimports: a library beside the Unix half that imports pipe2 (macOS 27) weakly.
+    bad = broken("weakimports")
+    T.cc("int pipe2(int fd[2], int flags) __attribute__((weak_import));\n"
+         "int mavrik_selftest_pipe(int *fd) { return pipe2 ? pipe2(fd, 0) : -1; }\n",
+         os.path.join(bad, "lib", "wine", "x86_64-unix", "libpipe2.dylib"))
+    T.case(results, "weakimports", "a library importing pipe2 (macOS 27) weakly", G.weak_import_problems(bad)[0],
+           r"^lib/wine/x86_64-unix/libpipe2\.dylib: _pipe2 from /usr/lib/libSystem\.B\.dylib ")
 
     # steamredirect: the bridge turned off with Valve's own switch, so lsteamclient never loads.
     T.case(results, "steamredirect", "the bridge turned off with PROTON_DISABLE_LSTEAMCLIENT=1",
