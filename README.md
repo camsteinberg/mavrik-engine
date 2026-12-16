@@ -35,8 +35,8 @@ This is not CrossOver. It is built from the Wine sources CodeWeavers publishes
 - Hitches at scene loads come back on every launch, because DXMT creates its pipelines again. Last
   measured on r5 ([#4](https://github.com/camsteinberg/mavrik-engine/issues/4)).
 - No native arm64 build yet, so everything depends on Rosetta 2 ([#7](https://github.com/camsteinberg/mavrik-engine/issues/7)).
-- r14 to r16 do not start on macOS 26: Wine crashes at its first step, because their `ntdll.so` calls
-  `pipe2`, which macOS has only from 27.0. Revision 17 builds Wine without it.
+- r14 to r16 do not start on macOS 26 (r14 and r16 checked): Wine crashes at its first step, because
+  their `ntdll.so` calls `pipe2`, which macOS has only from 27.0. Revision 17 builds Wine without it.
 
 The [issues](https://github.com/camsteinberg/mavrik-engine/issues) have the rest.
 
