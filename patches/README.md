@@ -39,8 +39,8 @@ change. DXMT's patches are in [dxmt](../dxmt/README.md).
 | [0032](0032-ntdll-timezone-names-for-utc3-zones.patch) | ntdll: Tell the UTC+3 time zones apart | [highball-engine 0026](https://github.com/gauthierpiarrette/highball-engine) |
 | [0033](0033-ntdll-dll-redirection-dotlocal-folder.patch) | ntdll: Support .local DLL redirection folders | [highball-engine 0027](https://github.com/gauthierpiarrette/highball-engine) |
 | [0034](0034-winemac-hide-the-dock-in-full-screen.patch) | winemac: Hide the Dock and menu bar behind full-screen windows | Mavrik |
-| [0035](0035-winebus-console-pads-as-xinput-pads.patch) | winebus, xinput: Expose PlayStation controllers as XInput devices | Mavrik, based on [neutron](https://github.com/fourlexboehm/neutron) |
-| [0036](0036-winemac-pad-home-and-share-to-the-game.patch) | winemac: Pass the Home and Share buttons to the game | Mavrik, based on [neutron](https://github.com/fourlexboehm/neutron) |
+| [0035](0035-winebus-console-pads-as-xinput-pads.patch) | winebus, xinput: Expose PlayStation controllers as XInput devices | [neutron](https://github.com/fourlexboehm/neutron) |
+| [0036](0036-winemac-pad-home-and-share-to-the-game.patch) | winemac: Pass the Home and Share buttons to the game | [neutron](https://github.com/fourlexboehm/neutron) |
 | [0037](0037-loader-in-the-engine-app-bundle.patch) | ntdll: Start programs from an app bundle to support Game Mode | Mavrik, based on [neutron](https://github.com/fourlexboehm/neutron) |
 | [0038](0038-winecoreaudio-period-in-device-frames.patch) | winecoreaudio: Set the buffer size in device frames | Mavrik |
 | [0039](0039-winemac-raw-mouse-while-the-game-holds-the-pointer.patch) | winemac: Deliver raw mouse input while a game captures the pointer | Mavrik, based on [Recall](https://github.com/AsherJN/recall) |

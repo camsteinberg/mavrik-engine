@@ -6,6 +6,8 @@ macOS only reads the Game Mode keys from a bundle's Info.plist.
 MAVRIK_GAME_MODE=0 uses a second bundle without them.
 
 Based on patches from neutron (https://github.com/fourlexboehm/neutron).
+
+Co-authored-by: Lixsl <info@lixsl.net>
 ---
 
 diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c

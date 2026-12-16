@@ -1,10 +1,11 @@
-From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
-Date: Fri, 09 Oct 2026 15:30:16 -0400
+From: Rémi Bernon <rbernon@codeweavers.com>
+Date: Wed, 21 Oct 2020 15:19:30 +0000
 Subject: makedep: Support C++ sources.
 
 Needed to build lsteamclient's Unix library.
 
-From Proton (ValveSoftware/wine, proton_11.0).
+(backported from commit 4aa55a3ae2e9668fcceca0fa29bfe75bc9ff2fd4 in
+ValveSoftware/wine)
 ---
 
 --- a/tools/makedep.c

@@ -1,5 +1,5 @@
-From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
-Date: Fri, 30 Oct 2026 06:01:53 -0400
+From: Lukas Mayr <72190073+lixsldotnet@users.noreply.github.com>
+Date: Fri, 09 Oct 2026 17:22:25 +0000
 Subject: winebus, xinput: Expose PlayStation controllers as XInput devices.
 
 Prefer the SDL device over raw HID for Sony controllers, map Nintendo
@@ -7,7 +7,7 @@ controllers by button position, keep rumble on until the game changes it, and
 report a wired battery. MAVRIK_PAD_HIDRAW=1 restores raw HID.
 MAVRIK_PAD_VIRTUAL adds a virtual controller for testing.
 
-Based on a patch from neutron (https://github.com/fourlexboehm/neutron).
+Adapted from neutron (https://github.com/fourlexboehm/neutron).
 ---
 
 diff --git a/dlls/winebus.sys/bus_sdl.c b/dlls/winebus.sys/bus_sdl.c

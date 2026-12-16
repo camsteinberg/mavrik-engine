@@ -1,11 +1,11 @@
-From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
-Date: Fri, 30 Oct 2026 06:01:53 -0400
+From: Lukas Mayr <72190073+lixsldotnet@users.noreply.github.com>
+Date: Fri, 09 Oct 2026 17:22:25 +0000
 Subject: winemac: Pass the Home and Share buttons to the game.
 
 macOS otherwise uses them for its own overlay and for screenshots.
 MAVRIK_PAD_SYSTEM_GESTURES=1 keeps the system behavior.
 
-Based on a patch from neutron (https://github.com/fourlexboehm/neutron).
+Adapted from neutron (https://github.com/fourlexboehm/neutron).
 ---
 
 diff --git a/dlls/winemac.drv/Makefile.in b/dlls/winemac.drv/Makefile.in
