@@ -23,8 +23,8 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The recipe folders and files the recipe archive carries (never bridge/, which has its own release).
-RECIPE_PARTS = ["README.md", "NOTICE.md", "LICENSE", "inputs.json", "docs", "patches", "dxmt", "scripts", "tools",
-                ".github"]
+RECIPE_PARTS = ["README.md", "Makefile", "CREDITS.md", "NOTICE.md", "LICENSE", "inputs.json", "docs", "patches",
+                "dxmt", "scripts", "tools", ".github"]
 NEEDS_SOURCE = ["wine", "gmp", "nettle", "gnutls", "wine-mono", "wine-gecko", "dxmt",
                 "media:gstreamer", "media:glib", "media:ffmpeg", "media:proxy-libintl", "media:mpg123",
                 "media:cerbero"]
