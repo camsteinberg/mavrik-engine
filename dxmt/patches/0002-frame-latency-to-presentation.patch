@@ -1,28 +1,11 @@
-DXMT: count the frame latency limit to presentation when vsync or a frame cap holds the game.
+From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
+Date: Thu, 29 Oct 2026 10:42:35 -0400
+Subject: d3d11: Count the frame latency limit to presentation.
 
-This repository's change. It is not offered to DXMT as a pull request; the finding and the numbers go to DXMT
-as an issue. Made against DXMT 3b252590cb with 0001; applies unchanged at f0f9000034 (v0.81-rc.0), where only b09855e
-touches one of its files, three lines below its hunks. At 4cab557bd3 (v0.81 and one commit) ca4f7fb186 adds nine
-lines above its swap chain hunks, which are moved to match; the change is the same.
-
-DXMT's frame latency limit (3 frames by default) counts a frame as done when its GPU work finishes. Under vsync or a
-frame cap, finished frames then wait in Core Animation's three drawables for their turn on screen, and that wait was
-not counted: about 2.4 frames of extra input latency, measured on a light vsync-held game (5.87 frames against 3.36,
-and 3.89 against 1.52). DXVK and Windows count a frame against the limit until it is
-presented. Measured: 2.44 frames less with this change against the same build without it, frame rate held.
-
-- winemetal: MetalDrawable_signalEventWhenPresented (unix call 146, in both call tables) registers a
-  presented handler that sets a shared event to the frame's number. The handler runs on a Core
-  Animation thread without Wine's thread state, so it only touches Metal, and never lowers the value.
-- dxmt: a present carries its frame and whether it waits for presentation (SyncInterval above 0 or
-  d3d11.preferredMaxFrameRate set). The encode thread registers the handler before presenting and
-  records per frame whether it did. After waiting for frame N - L's GPU work, PresentBoundary also
-  waits for its presentation when that frame registered a handler. Vsync off is unchanged: no handler,
-  no wait. A wait that passes 100 ms is given up and logged (each time, at most once a second, with a running
-  count), and presentation waits stop until a frame is presented again, so a hidden or closing window never
-  holds the game.
-
-Not here: releasing the waitable swapchain's object at presentation (it needs a helper thread) and a latency sleep.
+With vsync or a frame rate limit, frames were counted as done when the GPU
+finished them. They then waited for display, which added over two frames of
+input latency. DXVK counts them the same way.
+---
 
 diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
 index e32145f..4ff19f0 100644

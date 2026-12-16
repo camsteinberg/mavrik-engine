@@ -1,19 +1,11 @@
-DXMT: follow DXGI's rules for SetMaximumFrameLatency (0 means the default of 3, above 16 is refused), return the
-application's value from GetMaximumFrameLatency, and add DXVK's dxgi.maxFrameLatency.
+From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
+Date: Thu, 29 Oct 2026 10:42:35 -0400
+Subject: d3d11: Follow DXGI's rules for SetMaximumFrameLatency().
 
-This repository's change. It is not offered to DXMT as a pull request; the finding goes to DXMT as an issue.
-Made against DXMT 3b252590cb. Refreshed at f0f9000034 (v0.81-rc.0), where bf14438 and 5e85544 add lines above three of
-its hunks in d3d11_device.cpp: their line numbers moved, their code did not.
-
-DXMT stored SetMaximumFrameLatency's value as it came, and its PresentBoundary waits for the GPU work of frame
-N - L. A game that passes 0, which DXGI defines as "back to the default", so got L = 0: every Present waited for the
-frame just submitted to finish on the GPU, with no overlap between the CPU and the GPU. Civilization VI's DX11 program
-passes 0 (logged here): its built-in benchmark ran 38 to 39 fps on DXMT at 3b252590cb without this change
-and 95.5 to 97.7 fps with it, interleaved, on an M1 Pro, the player's own settings.
-
-- SetMaximumFrameLatency(0) resets to 3, values above 16 return E_INVALIDARG (Microsoft's documentation);
-  GetMaximumFrameLatency returns the application's value, as DXVK does.
-- dxgi.maxFrameLatency (DXVK's name and meaning, 0 to 16, default 0) caps the latency in use; 0 changes nothing.
+A value of 0 restores the default of 3, and values above 16 are rejected.
+Passing 0 made every present wait for the GPU to finish the previous frame.
+Also add DXVK's dxgi.maxFrameLatency option.
+---
 
 diff --git a/dxmt.conf b/dxmt.conf
 index f283aa4..32b76e8 100644

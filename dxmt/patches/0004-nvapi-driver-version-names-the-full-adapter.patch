@@ -1,14 +1,10 @@
-DXMT: NvAPI_GetDisplayDriverVersion names the adapter as NvAPI_GPU_GetFullName does.
+From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 14:54:17 -0600
+Subject: nvapi: Report the full adapter name with the driver version.
 
-This repository's change. It is not offered to DXMT as a pull request; the finding goes to DXMT as an issue. Made
-against DXMT 0060b56d03 with 0001 to 0003 (none of them touches this file); applies unchanged at 4cab557bd3.
-
-DXMT's NvAPI answers for one card, a GeForce RTX 4090 (NvAPI_GPU_GetArchInfo gives AD102, NvAPI_GPU_GetFullName gives
-"NVIDIA GeForce RTX 4090"), but NvAPI_GetDisplayDriverVersion's szAdapterString said only "NVIDIA GeForce RTX", a name
-no card has. A program that reads the adapter's name from the driver version call, or compares the two names, saw two
-different cards. Now both say "NVIDIA GeForce RTX 4090". The name is 23 characters; szAdapterString is an
-NvAPI_ShortString of 64. No game is yet known to fail on the old name; this removes one of the disagreements between
-the cards a game meets with DXMT's NVIDIA extension on.
+NvAPI_GetDisplayDriverVersion() returned a different name from
+NvAPI_GPU_GetFullName().
+---
 
 diff --git a/src/nvapi/nvapi.cpp b/src/nvapi/nvapi.cpp
 index e20b7f6..ff945b2 100644
