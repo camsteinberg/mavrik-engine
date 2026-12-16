@@ -71,3 +71,4 @@ change. DXMT's patches are in [dxmt](../dxmt/README.md).
 | [0065](0065-ntdll-wait-on-address-entry-removed-before-it-is-cleared.patch) | ntdll: Make sure entry is removed from queue if unlocked entry.addr precheck in RtlWaitOnAddress() suggests so | [Wine](https://gitlab.winehq.org/wine/wine) |
 | [0068](0068-server-report-a-failed-connect-under-kqueue.patch) | server: Complete pending polls when a connect fails under kqueue | [athei/wine](https://github.com/athei/wine) |
 | [0069](0069-winhttp-websocket-owns-its-connection.patch) | winhttp: Move the connection from the request to the WebSocket | [MetalHorizon](https://github.com/alexandreunitypro/MetalHorizon-FH6-Mac-Launcher) |
+| [0070](0070-winebus-keep-iohid-devices-until-destroyed.patch) | winebus: Keep a reference to IOHID devices until they are destroyed | [athei/wine](https://github.com/athei/wine) |
