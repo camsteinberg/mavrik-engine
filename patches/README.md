@@ -69,3 +69,4 @@ change. DXMT's patches are in [dxmt](../dxmt/README.md).
 | [0063](0063-dinput-keep-a-fast-mouse-from-filling-a-small-buffer.patch) | dinput: Merge mouse movement when the event buffer is half full | Mavrik |
 | [0064](0064-win32u-emulated-sizes-larger-than-the-screen.patch) | win32u: Accept emulated display modes larger than the screen | Mavrik |
 | [0065](0065-ntdll-wait-on-address-entry-removed-before-it-is-cleared.patch) | ntdll: Make sure entry is removed from queue if unlocked entry.addr precheck in RtlWaitOnAddress() suggests so | [Wine](https://gitlab.winehq.org/wine/wine) |
+| [0068](0068-server-report-a-failed-connect-under-kqueue.patch) | server: Complete pending polls when a connect fails under kqueue | [athei/wine](https://github.com/athei/wine) |

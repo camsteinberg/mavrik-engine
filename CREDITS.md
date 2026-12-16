@@ -10,6 +10,7 @@ Each patch names its author.
 | [highball-engine](https://github.com/gauthierpiarrette/highball-engine) | Wine patches by Gauthier Piarrette, Alexander Theißen, Andrii Rozhanskyi, Tx and prsloan, and the structure of the build |
 | [Proton](https://github.com/ValveSoftware/Proton) | The Steam bridge and its loader support, video and app package patches |
 | [neutron](https://github.com/fourlexboehm/neutron) | Controller and Game Mode support, and the controller test program |
+| [athei/wine](https://github.com/athei/wine) | Socket and controller patches by Alexander Theißen |
 | [winecx-gptk](https://github.com/frankea/winecx-gptk) | An MSync patch by Adam Franke, and the approach to testing a finished engine |
 | [Recall](https://github.com/AsherJN/recall) | The design of raw mouse input, by Josh Nelson |
 | [MacPorts](https://www.macports.org) | `WINEDLLPATH_PREPEND`, from the game-porting-toolkit port |
