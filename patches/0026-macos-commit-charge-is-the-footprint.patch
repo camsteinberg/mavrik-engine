@@ -1,23 +1,13 @@
-Adopted from highball-engine (https://github.com/gauthierpiarrette/highball-engine, LGPL-2.1-or-later),
-patches/0018-macos-commit-charge-is-the-footprint.patch at commit afca574b6624d813a2a7869d348baa5058798504 (last changed in
-500a0a7f1846900dfc576aebba3aa609420de846, 2026-10-05, Gauthier Piarrette), unchanged. Its own header follows.
+From: Gauthier Piarrette <gauthierpiarrette@gmail.com>
+Date: Mon, 05 Oct 2026 16:16:59 +0000
+Subject: ntdll: Report the memory footprint as the commit charge on macOS.
 
-macOS: a process's commit charge is its memory footprint, not its address space.
+PagefileUsage was the size of the address space, which is tens of gigabytes
+under Rosetta.
 
-fill_vm_counters() reports PagefileUsage, and through it PrivateUsage, from the Mach task's
-virtual_size. That is address space: a 64-bit process under Rosetta maps tens of gigabytes it never
-touches. The Linux branch reports RssAnon + VmSwap, memory the process is charged for; the macOS
-counterpart is the task's phys_footprint (dirty and compressed pages), which is also what Activity
-Monitor shows. Upstream Wine has the same line today.
-
-Measured on an M4 (macOS 27.0, x64-crossover26.3-r15): a console program with a 9 MB working set
-reads PagefileUsage = 41,987 MB, and still 41,987 MB after it commits and touches 512 MB. Forza
-Horizon 6 compares the figure with physical memory: in play it warned about low memory with
-"87 GB / 32 GB" on screen while the process's resident size was 5.8 GB and the machine had 59% of
-its memory free, and its crash report carries MEM_USED 87180247040 against MEM_LIMIT 34359734272
-(2026-10-05). A game that budgets textures from this number budgets from nonsense.
-
-The peak follows the current value, as in the Linux branch.
+From highball-engine 0018
+(https://github.com/gauthierpiarrette/highball-engine).
+---
 
 --- a/dlls/ntdll/unix/process.c
 +++ b/dlls/ntdll/unix/process.c

@@ -74,16 +74,10 @@ def gecko_notices(inputs, engine):
 
 
 def patch_credits(patch_file):
-    """(where the patch comes from, what it does), from its header."""
-    header = open(patch_file, encoding="utf-8").read().split("\n--- a/", 1)[0]
-    paragraphs = [p.strip() for p in header.split("\n\n") if p.strip()]
-    if paragraphs and paragraphs[0].startswith("Adopted from"):
-        origin = " ".join(paragraphs[0].split()).replace(" Its own header follows.", "")
-        return origin, paragraphs[1].splitlines()[0] if len(paragraphs) > 1 else ""
-    if len(paragraphs) > 1 and paragraphs[1].startswith("From "):
-        # Ported from another project: the second paragraph names it.
-        return " ".join(paragraphs[1].split())[5:].split(". ")[0].rstrip(".") + ".", paragraphs[0].splitlines()[0]
-    return "this repository (https://github.com/camsteinberg/mavrik-engine)", paragraphs[0].splitlines()[0] if paragraphs else ""
+    """(the patch's author, its subject), from its header."""
+    header = open(patch_file, encoding="utf-8").read().split("\n---\n", 1)[0]
+    fields = dict(line.split(": ", 1) for line in header.split("\n\n", 1)[0].splitlines())
+    return fields["From"].rsplit(" <", 1)[0], fields["Subject"]
 
 
 def media_notices(work):
@@ -177,10 +171,10 @@ def write(work, engine, repo):
     put_file("mavrik-engine", "LICENSE", os.path.join(repo, "LICENSE"))
     patches = sorted(p for p in os.listdir(os.path.join(repo, "patches")) if p.endswith(".patch"))
     lines = ["Patches applied to the Wine sources, in order. Each is in patches/ in the repository",
-             "(https://github.com/camsteinberg/mavrik-engine), with patches/README.md saying why it is there.", ""]
+             "(https://github.com/camsteinberg/mavrik-engine), with its origin in its header.", ""]
     for name in patches:
         origin, what = patch_credits(os.path.join(repo, "patches", name))
-        lines += [name, f"  {what}", f"  From: {origin}", ""]
+        lines += [name, f"  {what}", f"  Author: {origin}", ""]
     put("mavrik-engine", "PATCHES.txt", "\n".join(lines))
 
     # Addons, runtime parts and our own builds.

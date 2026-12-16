@@ -1,53 +1,15 @@
-Surround sound is mixed down on a stereo output, so dialogue in the centre channel is heard.
+From: Zhiyi Zhang <zzhang@codeweavers.com>
+Date: Tue, 15 Sep 2026 11:02:40 +0800
+Subject: winecoreaudio.drv: Mix surround sound down to the output channels.
 
-From upstream Wine (wine-mirror/wine, LGPL-2.1-or-later): five commits by Zhiyi Zhang (2026-09-15, Wine 11.21), in
-this order, hand-merged with this series' patch 0043; this file is their combined diff:
+Add a SpatialMixer audio unit when the stream has channels the device lacks.
 
-- 199ae1d33c5adee0e126c71108998ea315c19ed4, "winecoreaudio.drv: Move some helpers." No change in behaviour.
-- d20f6c71e746b76cd0cc19307c4c56e222526826, "winecoreaudio.drv: Add a get_format_channel_mask() helper."
-- 3e29c3639e852fd9cfad8dc4d0a85015d7ab3f80, "winecoreaudio.drv: Add a ca_get_layout_channel_mask() helper."
-- 8cf640803ba9ab35fb6743fec5553e47faa34d56, "winecoreaudio.drv: Add a get_device_channel_mask() helper."
-- 0c61795bfd04e290fb3966cb0f62f869d0d84443, "winecoreaudio.drv: Add a SpatialMixer audio unit to mix input audio
-  when necessary."
+(backported from commits 199ae1d33c5adee0e126c71108998ea315c19ed4,
+d20f6c71e746b76cd0cc19307c4c56e222526826, 3e29c3639e852fd9cfad8dc4d0a85015d7ab3f80,
+8cf640803ba9ab35fb6743fec5553e47faa34d56 and 0c61795bfd04e290fb3966cb0f62f869d0d84443)
 
-The fault: Apple's output unit places a stream's channels on the device's channels but never mixes them. A game
-that plays 5.1 or 7.1.4 on a stereo output (a Mac's own speakers and headphone jack, AirPods) lost its centre and
-surround channels, and the dialogue with them. Upstream names GTA V Enhanced, which plays 12 channels with the
-dialogue in the centre without asking whether the output takes them, and Lego Star Wars: The Skywalker Saga, which
-always plays 5.1. Now a shared-mode render stream with more than two channels and a layout other than the device's
-goes through Apple's SpatialMixer unit, which mixes it down to the device's layout (left = left + 0.7071 centre +
-0.7071 left surround, and so on), in front of the output unit. Exclusive-mode streams never use the mixer, and a
-sample format the mixer path does not convert (PCM other than 8, 16, 24 or 32 bits, float other than 32 or 64)
-keeps the old path.
-
-What changed to fit this series:
-- The moved helpers carry 0043's dev_id_from_device (an empty device string is the current default device), and
-  unix_get_mix_format and unix_is_format_supported keep 0043's extra arguments to dev_id_from_device and
-  get_audiounit.
-- 0c61795b clears the wrong structure before it looks up the mixer (memset(&desc, 0, sizeof(comp_desc))), so
-  comp_desc's componentFlags and componentFlagsMask hold whatever was on the stack, and AudioComponentFindNext may
-  find no mixer, which fails the stream. Here comp_desc is cleared. To be offered upstream.
-
-With 0043 (a stream on "System Default Output" follows the default output): whether a stream uses the mixer, and
-the layout it mixes to, are decided when the stream is made, for the device that is the default then, as upstream
-decides for every stream. When the default output changes, the output unit moves to the new device, the mixer (if
-any) stays in front of it, and 0043's listener gives the new device its I/O buffer as before. So the stream follows
-in every case:
-- Made on a stereo output (every Mac's own outputs, AirPods): surround is mixed to stereo, and stays mixed on a move
-  to another stereo output. On a move to a surround output it plays the stereo mix on the front pair: the dialogue
-  is kept, the surround placement is not.
-- A stereo or mono stream: no mixer, as before.
-- Made on a surround output, then moved to a stereo output: the stream reaches the output unit in surround (in its
-  own layout or mixed to the surround device's), and the unit keeps the front pair, as every stereo output did
-  before this patch.
-One route plays worse than without this patch: a surround stream made on a stereo output and then moved to a
-surround output plays the stereo mix there, where it used to play in full surround. Every other route plays as well
-as before or better.
-Deciding again on each move would mean stopping, rebuilding and restarting the units from CoreAudio's notification
-thread, and is left for later.
-
-Upstream status: in Wine master since 11.21. Remove when the pinned CrossOver sources carry these commits, keeping
-the comp_desc fix until upstream has it.
+[Clear the component description before looking up the mixer.]
+---
 
 diff --git a/dlls/winecoreaudio.drv/coreaudio.c b/dlls/winecoreaudio.drv/coreaudio.c
 index 6153cd0..eeac2ea 100644

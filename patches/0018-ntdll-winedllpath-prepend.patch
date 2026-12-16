@@ -1,17 +1,13 @@
-Adopted from highball-engine (https://github.com/gauthierpiarrette/highball-engine, LGPL-2.1-or-later),
-patches/0003-ntdll-winedllpath-prepend.patch at commit afca574b6624d813a2a7869d348baa5058798504 (last changed in
-302bb84bb381173fc7d4f195a94c3470144206de, 2026-09-04, Gauthier Piarrette), unchanged. Its own header follows.
+From: Gauthier Piarrette <gauthierpiarrette@gmail.com>
+Date: Fri, 04 Sep 2026 13:38:07 +0000
+Subject: ntdll: Add WINEDLLPATH_PREPEND.
 
-ntdll: honour WINEDLLPATH_PREPEND, directories searched before the engine's own builtins.
+Lists directories to search before the built-in DLLs, such as a different
+Direct3D implementation.
 
-Highball puts its renderer overlays (DXMT, DXVK, D3DMetal, d9vk) in front of Wine's own
-Direct3D through WINEDLLPATH_PREPEND, the mechanism Sikarugir's engines and Apple's Game
-Porting Toolkit Wine carry. The CrossOver tree only knows WINEDLLPATH, which is searched after
-the engine's lib directory, so every overlay was silently ignored on this engine: games ran on
-wined3d over Vulkan, launchers that need DXMT failed their Direct3D 11 checks, and a render
-smoke that "passed" had never touched DXMT (2026-09-04, M1 Pro, macOS 26.6.2). This is the
-MacPorts game-porting-toolkit patch 1005-ntdll-d3dmetal-env.diff, unchanged.
-Upstream status: not upstreamable as is (Wine has WINEDLLPATH only); kept as engine data.
+From the MacPorts game-porting-toolkit port, by way of highball-engine 0003
+(https://github.com/gauthierpiarrette/highball-engine).
+---
 
 --- a/dlls/ntdll/unix/loader.c
 +++ b/dlls/ntdll/unix/loader.c

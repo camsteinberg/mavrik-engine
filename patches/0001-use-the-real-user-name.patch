@@ -1,15 +1,12 @@
-Adopted from highball-engine (https://github.com/gauthierpiarrette/highball-engine, LGPL-2.1-or-later),
-patches/0001-use-the-real-user-name.patch at commit 5a7a000bbe468323d96bdaf9ec5edf24de15e10c, unchanged. Its own header follows.
+From: Gauthier Piarrette <gauthierpiarrette@gmail.com>
+Date: Fri, 04 Sep 2026 12:46:26 +0000
+Subject: advapi32, shell32: Use the macOS user name for the profile directory.
 
-Use the macOS user name for the Windows user and profile directory, as upstream Wine does.
+CrossOver names every user "crossover". Upstream Wine uses the account name.
 
-CrossOver Hack 12735 makes GetUserName return "crossover" (unless CX_REPORT_REAL_USERNAME is
-set) and hardcodes C:\users\crossover in shell32's %USERPROFILE% expansion, with no switch at
-all. Highball bottles created on Sikarugir's engines carry C:\users\<macOS user>; a bottle
-moved to this engine would get a second profile directory and lose sight of its saves, and
-recipes and logs that name the profile path would break. Verified 2026-09-04 on an M1 Pro,
-macOS 26.6.2: with only the environment switch, a fresh bottle still got users/crossover.
-Upstream status: CrossOver-only hack, nothing to send upstream.
+From highball-engine 0001
+(https://github.com/gauthierpiarrette/highball-engine).
+---
 
 --- a/dlls/advapi32/advapi.c	2026-09-04 05:45:48
 +++ b/dlls/advapi32/advapi.c	2026-09-04 05:45:48

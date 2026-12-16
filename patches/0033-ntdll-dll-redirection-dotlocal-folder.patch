@@ -1,28 +1,12 @@
-Adopted from highball-engine (https://github.com/gauthierpiarrette/highball-engine, LGPL-2.1-or-later),
-patches/0027-ntdll-dll-redirection-dotlocal-folder.patch at commit e497c41d16a1ebfd22d8fdd307ea73439c6df7ee (last changed in
-2a1a9097902ec48b8c841e4422961c289b260714, 2026-10-26, Gauthier Piarrette), unchanged. Its own header follows.
+From: Gauthier Piarrette <gauthierpiarrette@gmail.com>
+Date: Mon, 26 Oct 2026 13:48:08 +0000
+Subject: ntdll: Support .local DLL redirection folders.
 
-A DLL a program keeps in its <exe>.local folder is found, as on Windows.
+Windows searches <program>.exe.local before the other DLL directories.
 
-Windows' DLL redirection: when a folder named like the main exe with ".local"
-appended sits next to it, the loader looks there first for a DLL loaded by
-name. Wine's loader never looked there (upstream neither, checked at commit
-eba89375a05, 2026-10-02), so a program that ships its DLLs that way stopped
-before its first window with each of them "not found". Fahrenheit: Indigo
-Prophecy Remastered keeps Qt5, SDL2, the MinGW runtime and steam_api in
-Fahrenheit.exe.local, failed the same way in every graphics mode, and ran once
-the player linked those DLLs next to the exe (highball-db#700).
-
-Known DLLs are not redirected, as on Windows: they are opened before this
-search. A DLL of the wrong architecture in the folder falls through to the
-normal search. The folder is checked once per process, under the loader lock.
-Windows also redirects loads given a full path and ignores the folder for a
-program with a manifest unless DevOverrideEnable is set; neither is done here.
-
-Checked on the M4 with dltest.exe, which imports dlhelper.dll and loads
-dlhelper2.dll by name, both kept only in dltest.exe.local: engines
-x64-sikarugir10.0_6-r28 and x64-crossover26.3-r25 fail it at the import
-(c0000135), 32-bit and 64-bit alike. Not sent upstream.
+From highball-engine 0027
+(https://github.com/gauthierpiarrette/highball-engine).
+---
 
 --- a/dlls/ntdll/loader.c	2026-10-26 14:46:57
 +++ b/dlls/ntdll/loader.c	2026-10-26 14:46:57

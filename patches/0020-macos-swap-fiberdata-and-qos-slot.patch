@@ -1,78 +1,13 @@
-Adopted from highball-engine (https://github.com/gauthierpiarrette/highball-engine, LGPL-2.1-or-later),
-patches/0009-macos-swap-fiberdata-and-qos-slot.patch at commit afca574b6624d813a2a7869d348baa5058798504 (last changed in
-8feee0c32f1c0c55bdacfe50c53ae224d677d66d, 2026-09-12, Gauthier Piarrette), unchanged. Its own header follows.
+From: Gauthier Piarrette <gauthierpiarrette@gmail.com>
+Date: Sat, 12 Sep 2026 17:10:51 +0000
+Subject: ntdll: Swap FiberData with the pthread QoS slot on macOS.
 
-macOS: swap %gs:0x20 between Tib.FiberData and the pthread QoS slot at every crossing.
+Both use %gs:0x20. Switch the value whenever a thread enters or leaves Unix
+code, so that libdispatch doesn't read a fiber pointer.
 
-Patch 0008 mirrors Tib.FiberData into %gs:0x20 so that GetCurrentFiber(), a
-compiler intrinsic that reads that slot directly, returns the real fiber. It
-documented the cost: on macOS that slot is the thread's pthread QoS class, read
-by libdispatch and pthread, and the mirror clobbers it for any thread that uses
-fibers.
-
-MEASURED (M1 Pro, macOS 26.6.2, 2026-09-12, Metaphor: ReFantazio Prologue Demo,
-Steam 3130330):
-
-  * On the engine without 0008 (Sikarugir Wine 10, r0 to r2) the game faults
-    seconds after launch reading 0x20FF, the QoS value for the thread it just
-    created fibers on, right after CreateFiber and SwitchToFiber in the relay
-    trace. Same with AVX advertised and on DXVK, so only the fiber slot is
-    involved. This is the Guardians of the Galaxy defect 0008 fixes.
-  * On the engine with 0008 (Wine 11, r5 to r7) the game gets a window, then
-    the process hangs at full CPU with the window black. A `sample` of the
-    process shows the Cocoa main thread inside Wine's signal handler after a
-    fault in libdispatch's _dispatch_set_priority_and_voucher_slow, and three
-    worker threads more than a thousand frames deep in nested exception
-    dispatch. The game's job threads switch fibers and also drive winemac.drv,
-    so blocks reach the main queue carrying a fiber pointer where libdispatch
-    expects a priority, and the main queue faults on it. Guardians never takes
-    that path.
-
-Windows and macOS both fix the offset, so the two values cannot share the slot;
-they can take turns. This patch gives the slot to whichever side is running:
-
-  * signal_init_thread keeps the host QoS value in a new
-    amd64_thread_data field (host_qos, TEB+0x340) before anything else runs.
-  * Every entry into unix code writes host_qos back into %gs:0x20: the syscall
-    dispatcher, the unix-call dispatcher, and user_mode_callback_return.
-  * Every return to PE code writes Tib.FiberData into %gs:0x20:
-    __wine_syscall_dispatcher_return (which also covers thread start, APC and
-    exception delivery, since they all leave through it), the unix-call
-    dispatcher's own fast return (it does not pass through the label above
-    unless restore_flags is set), and call_user_mode_callback (window
-    procedures and other callbacks).
-
-Register choice matters in the unix-call dispatcher: its fast return restores
-only %r13, %rsi and %rdi and relies on the SysV callee-saved registers for the
-rest, so the swap there uses %rax on entry (dead until the call) and %rdx on
-return (volatile for the PE caller). The first build of this patch used %r15
-on entry and every process died at the first unix call after it, in
-build_module, reading through the clobbered %r15 (measured, 2026-09-12).
-  * The three kernelbase sites from 0008 keep writing the slot while PE code
-    owns it; TEB->Tib.FiberData stays the source of truth.
-
-Threads that never run PE code (the Cocoa main thread, libdispatch workers)
-keep their QoS value untouched, because nothing writes the slot on them any
-more: 0008 never wrote it at thread start, and this patch only reads it there.
-
-COST: two moves per crossing on macOS, none elsewhere. Unix code running inside
-a signal handler on a PE thread still sees the fiber pointer in the slot; Wine's
-handlers do not call libdispatch, so this is accepted.
-
-NOT VERIFIED at the time of writing: that Metaphor plays with this patch, and
-that Guardians still does. Both are the tests for the engine built from it.
-
-UPSTREAM: nothing to send, and the earlier sentence here claiming upstream Wine
-has the same conflict was wrong. Upstream solved the whole class in Wine 10.5
-(Brendan Shanks, 3a16aabbf5, "ntdll: On macOS x86_64, swap GSBASE between the
-TEB and macOS TSD when entering/leaving PE code"): the dispatchers switch the
-entire gs base with the private _thread_set_tsd_base syscall, so PE code sees
-the real TEB (including Tib.FiberData at 0x20) and unix code sees the pthread
-block. Wine 10.0 to 10.4 and the CrossOver 26.3 source tree this engine is
-built from do not carry that change (measured: zero references in either).
-This patch is the one-slot alternative for such trees, two moves per crossing
-instead of a syscall. The better long-term fix for this engine is to backport
-the upstream gs base switch.
+From highball-engine 0009
+(https://github.com/gauthierpiarrette/highball-engine).
+---
 
 --- a/dlls/ntdll/unix/signal_x86_64.c	2026-09-12 19:10:21
 +++ b/dlls/ntdll/unix/signal_x86_64.c	2026-09-12 19:37:50

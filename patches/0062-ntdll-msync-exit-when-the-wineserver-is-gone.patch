@@ -1,29 +1,11 @@
-Adopted from winecx-gptk (https://github.com/frankea/winecx-gptk), the Wine build of the Whisky fork,
-patches/0007-ntdll-exit-when-wineserver-is-gone-during-msync-waits.patch at commit
-56c1bdfce1af02885c25a3a27cd55d066ad14f22 (2026-11-30, Adam Franke; frankea/Whisky#439). winecx-gptk names no
-licence of its own; the patch changes Wine's msync.c, which is LGPL-2.1-or-later, and is carried here under that
-licence. The code is unchanged; its one hunk is moved to this tree's lines (CrossOver 26.3.0's msync.c with patch
-0010). Its own header follows.
+From: Adam Franke <frankea@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 02:01:57 +0000
+Subject: ntdll: Exit when the wineserver is gone during an msync wait.
 
-ntdll: Exit when wineserver is gone during an msync multiple-object wait.
+Threads in a multiple-object wait kept retrying and used a full core each.
 
-Once wineserver exits, its Mach port becomes a dead name and every
-register-wait send fails with MACH_SEND_INVALID_DEST. msync_wait_multiple
-returned STATUS_PENDING for that, which sends msync_wait_objs straight
-back to try again, so each thread blocked in a multiple-object wait spun
-on a core until the process was killed. A Steam client left behind this
-way ran at two full cores for a week.
-
-The pipe-based server calls already treat a vanished server as fatal.
-Do the same here.
-
-Read against this tree: only MACH_SEND_INVALID_DEST ends the process. The send has no timeout option, so a
-busy server makes it wait, not fail, and an interrupted send is retried inside mach_msg2 (or by libSystem's
-mach_msg). server_port is a send right looked up once in msync_init, which ends the process if the lookup fails,
-so a dead name here means the wineserver is gone. Wine's pipe calls end the thread that finds the server gone
-(abort_thread) and the process with its last thread; this ends the process at once with _exit, which is safe on
-any thread, together with its other threads, none of which can reach the server either. Before, each spinning
-thread also wrote "Failed to send server register wait" on every pass. Not reproduced on this engine.
+From winecx-gptk 0007 (https://github.com/frankea/winecx-gptk).
+---
 
 diff --git a/dlls/ntdll/unix/msync.c b/dlls/ntdll/unix/msync.c
 --- a/dlls/ntdll/unix/msync.c

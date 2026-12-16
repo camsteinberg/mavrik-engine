@@ -1,18 +1,9 @@
-Adopted from highball-engine (https://github.com/gauthierpiarrette/highball-engine, LGPL-2.1-or-later),
-patches/0035-ws2_32-sio-udp-netreset-from-upstream.patch at commit ce8c7de245363c82dea62d5db41d956feb4e1a72 (last
-changed in 4ccb21eb16ed3cae1e35eab9b8fc24bcb8ed60ec, 2026-11-14, prsloan), unchanged. It is upstream Wine's
-19d5fbd382ccef3e5dc929b661dae63c10ec4f82 by Mikhail Zhadanov (Wine 11.19) without its tests, whose changes it
-carries line for line. It applies to this series as it is. Its own header follows.
+From: Mikhail Zhadanov <mzhadanov@gmail.com>
+Date: Mon, 07 Sep 2026 20:50:25 +0200
+Subject: ws2_32: Add support for SIO_UDP_NETRESET.
 
-ws2_32: SIO_UDP_NETRESET is accepted, like SIO_UDP_CONNRESET, as upstream Wine has it.
-
-Upstream Wine 19d5fbd382 (Mikhail Zhadanov, 2026-09-07, "ws2_32: Add support for SIO_UDP_NETRESET.",
-in Wine 11.19), which neither the CrossOver 26.3 tree nor Wine 11.18 carries; the change to
-dlls/ws2_32/tests is left out. Without it WSAIoctl() answers SIO_UDP_NETRESET with WSAEOPNOTSUPP (10045).
-
-Forza Horizon 6 sets SIO_UDP_CONNRESET and SIO_UDP_NETRESET on its UDP game socket right before
-matchmaking (see 0034). With both patches the test program in 0034 passes all 26 checks on
-x64-crossover26.3-r33, where it fails 12 without them.
+(backported from commit 19d5fbd382ccef3e5dc929b661dae63c10ec4f82, without the tests)
+---
 
 diff --git a/dlls/ws2_32/socket.c b/dlls/ws2_32/socket.c
 index d4223e9..eec5edf 100644

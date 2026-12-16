@@ -1,14 +1,8 @@
-setupapi: honour COPYFLG_NO_OVERWRITE in an INF's CopyFiles section.
+From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
+Date: Sat, 24 Oct 2026 19:04:06 -0400
+Subject: setupapi: Support COPYFLG_NO_OVERWRITE in CopyFiles sections.
 
-This repository's fix, to be offered to WineHQ (Wine master still has the FIXME, 2026-10-24).
-
-SetupQueueCopySectionW reads each line's flags field and ignores it, so a line marked
-COPYFLG_NO_OVERWRITE (0x10, "do not replace an existing file in the destination") replaced the file
-anyway: Wine's own wine.inf is installed with SP_COPY_NEWER, and a file with no version resource is
-always copied. Each line's copy style is now the section's style, plus SP_COPY_NOOVERWRITE when the line
-asks for it; do_file_copyW already skips an existing target then. Other flags are still ignored, as
-before. mavrik-engine's patch 0017 relies on it to place fonts without replacing a font a game or
-the player put in the Fonts folder.
+---
 
 diff --git a/dlls/setupapi/queue.c b/dlls/setupapi/queue.c
 index bea6817..6b813cc 100644

@@ -1,22 +1,11 @@
-wine.inf: metric-compatible fonts under the Windows file names, in every prefix's Fonts folder.
+From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
+Date: Sat, 24 Oct 2026 19:04:06 -0400
+Subject: wine.inf: Install metric-compatible fonts.
 
-This repository's packaging change, not for WineHQ (Wine carries no third-party fonts). It follows
-Proton, which links the same six names into drive_c/windows/Fonts (proton, create_fonts_symlinks;
-Makefile.in's arial, arialbd, georgia, times, cour and courbd targets, proton-11.0-2e).
-
-Some programs open a font by its file in C:\windows\Fonts (Proton's notes name FIFA 21 and 22's
-arial.ttf) and fail when it is missing. The engine carries the Liberation fonts 2.1.5 (SIL Open Font
-License 1.1) unchanged in share/wine/fonts, and wine.inf's BaseInstall copies them, through Wine's
-own WineSourceDirs, to arial.ttf, arialbd.ttf, cour.ttf, courbd.ttf, georgia.ttf and times.ttf at
-every prefix setup and update. Each line is COPYFLG_NO_OVERWRITE (patch 0016), so a font a game or
-the player installed there is never replaced.
-
-Unlike Proton, the fonts keep their own family names (Liberation Sans, Serif, Mono). Proton renames
-them to Arial, Times New Roman, Georgia and Courier New because Linux has none of those. macOS ships
-all four, and Wine loads them by name from the Mac (freetype.c load_mac_fonts); a renamed copy would
-be a second "Arial" family competing with Apple's real one by version (font.c
-insert_face_in_family_list). So names keep reaching Apple's fonts, and a program that opens the file
-gets a metric-compatible one.
+Some programs open fonts such as arial.ttf by path. Copy the Liberation fonts
+to the names they expect, without replacing existing files. Proton provides the
+same six files.
+---
 
 diff --git a/loader/wine.inf.in b/loader/wine.inf.in
 index 942a2cf..f35b5e4 100644

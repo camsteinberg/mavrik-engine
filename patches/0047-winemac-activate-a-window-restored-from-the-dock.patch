@@ -1,25 +1,11 @@
-A game minimised to the Dock comes back active when it is restored.
+From: Zhiyi Zhang <zzhang@codeweavers.com>
+Date: Fri, 02 Oct 2026 14:54:31 +0800
+Subject: winemac.drv: Set window foreground when doing unminimization.
 
-From upstream Wine (wine-mirror/wine, LGPL-2.1-or-later): two commits by Zhiyi Zhang, unchanged, in this order.
-They came after CrossOver 26.3.0 and apply to this series with no fuzz; this file is their combined diff:
-
-- d56f36c1aa0927a19d74bef66586572ad57322de, "Revert "win32u: Don't forcefully activate windows before restoring
-  them."" (2026-04-19, Wine 11.8). A window restored from the minimised state is activated before it gets
-  WM_SYSCOMMAND SC_RESTORE, as on Windows, where WM_ACTIVATE comes first: Warhammer: Vermintide 2 could not go
-  back to full screen after it lost the focus. In this engine its winemac line is the one that acts. Its win32u
-  and winex11 lines act only for a driver with GetWindowStateUpdates, which the Mac driver does not have (and X11
-  is not built here); they are carried so the commit stays whole.
-- ede017e2b246ff270dc5dd2d12d5e4c24d57092d, "winemac.drv: Set window foreground when doing unminimization."
-  (2026-10-02, Wine 11.22), which fixes a regression of the first: the window becomes the foreground window
-  before it is activated, so the WM_NCACTIVATE it gets says it is active. Overwatch depends on that.
-
-Before: a game restored from the Dock got only SC_RESTORE, with no activation first, and a game that waits for its
-activation to take the screen back stayed out of full screen.
-
-With this series: no other patch touches macdrv_window_did_unminimize. Only a restore from the minimised state
-changes (the Dock, the Window menu).
-
-Upstream status: both in Wine master (11.8 and 11.22). Remove when the pinned CrossOver sources carry them.
+Combines these upstream commits:
+  d56f36c1aa09 Revert "win32u: Don't forcefully activate windows before restoring them.".
+  ede017e2b246 winemac.drv: Set window foreground when doing unminimization.
+---
 
 diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
 index caddb73..4721733 100644

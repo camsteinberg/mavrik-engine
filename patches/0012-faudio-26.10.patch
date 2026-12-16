@@ -1,27 +1,15 @@
-Wine's XAudio2 and XACT run on FAudio 26.10, the version Wine's master branch carries.
+From: Alexandre Julliard <julliard@winehq.org>
+Date: Thu, 01 Oct 2026 21:13:48 +0200
+Subject: faudio: Import upstream release 26.10.
 
-From upstream Wine (wine-mirror/wine, LGPL-2.1-or-later): Wine's own imports of FAudio's releases and
-its two FAudio fixes between them, from FAudio 25.12 (the version CrossOver 26.3.0 carries) to 26.10,
-carried unchanged in this order. They came after CrossOver 26.3.0 and apply to it with no fuzz; this file
-is their combined diff:
-
-- 1c8966dcabb7f47db2220ea3a68a1f5856b6f529, Alexandre Julliard: "faudio: Import upstream release 26.02."
-- 934f5796e8fa2e5b06b8ac3f51e0cde4c2cfe90a, Alexandre Julliard: "faudio: Import upstream release 26.06."
-- ed52d49ddbe0392f5c2e2d9bb3e8c9d0cedf093f, Alexandre Julliard: "faudio: Don't fixup wma bitrate if it's
-  already valid."
-- 9c5c88a359dd77c7f8ce308128fbea6d1a0ef117, Alex Henrie: "faudio: Handle odd offsets in
-  decode_mono_adpcm_block."
-- 68474011825a98e9710240209d15b024b1dc6978, Alexandre Julliard: "faudio: Import upstream release 26.09."
-- c23103d8083872c75cd4f9a5d6b54ad222177e50, Alexandre Julliard: "faudio: Import upstream release 26.10."
-
-After them, every file in libs/faudio is byte for byte the one in Wine at c23103d808, except two Wine
-changes not taken: libs/faudio/Makefile.in keeps this tree's STATICLIB line (Wine's 93deb5bbde changed it
-for its new makefiles), and libs/faudio/src/stb_vorbis.h stays (Wine's 10dadcedbf removed it, unused).
-
-Why Mavrik needs it: FAudio 26.10 carries fixes in XAudio2 and XACT that many Unreal and Unity games use
-for sound: XACT3 wave variations (Supreme Commander), a resampler crash on small buffer updates, a race
-when a voice is destroyed, and the WMA path rewritten in 26.06 with its later fix (FAudio ee01836310, in
-26.10). Remove when the pinned CrossOver sources carry FAudio 26.10 or newer.
+Combines these upstream commits:
+  1c8966dcabb7 faudio: Import upstream release 26.02.
+  934f5796e8fa faudio: Import upstream release 26.06.
+  ed52d49ddbe0 faudio: Don't fixup wma bitrate if it's already valid.
+  9c5c88a359dd faudio: Handle odd offsets in decode_mono_adpcm_block.
+  68474011825a faudio: Import upstream release 26.09.
+  c23103d80838 faudio: Import upstream release 26.10.
+---
 
 --- a/dlls/xactengine3_7/tests/xact3.c
 +++ b/dlls/xactengine3_7/tests/xact3.c

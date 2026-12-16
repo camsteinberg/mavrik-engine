@@ -1,26 +1,13 @@
-Adopted from highball-engine (https://github.com/gauthierpiarrette/highball-engine, LGPL-2.1-or-later),
-patches/0021-opengl32-es2-compat-calls-in-legacy-contexts.patch at commit afca574b6624d813a2a7869d348baa5058798504 (last changed in
-0f473b19387655f52305ad17edf1c72d7119bfbb, 2026-10-06, Gauthier Piarrette), unchanged. Its own header follows.
+From: Gauthier Piarrette <gauthierpiarrette@gmail.com>
+Date: Tue, 06 Oct 2026 15:27:45 +0000
+Subject: opengl32: Provide GL_ARB_ES2_compatibility functions in legacy contexts.
 
-opengl32: GL_ARB_ES2_compatibility's calls answer in legacy contexts.
+macOS lists the extension only in core contexts. Windows drivers offer these
+functions in every context, and some programs call them without checking.
 
-macOS gives a program that creates an OpenGL context without attributes a legacy 2.1 context,
-and lists GL_ARB_ES2_compatibility only in its 4.1 core contexts. opengl32 then withholds the
-extension's calls and returns no function. Programs written against OpenGL ES 2 load them anyway,
-since every Windows driver offers them in any context, and call the empty pointer.
-
-Measured on an M4 (macOS 27.0, 2026-10-06): Paperback: The Game (Steam 710700, Loom engine, SDL
-and OpenGL) crashes at address 0 a second after start, both its 32-bit and 64-bit builds, on every
-graphics mode. WINEDEBUG=warn+opengl shows "Extension GL_ARB_ES2_compatibility GL_VERSION_4_1
-required for glClearDepthf not supported" as the last line before the fault (highball-db#349).
-With glClearDepthf and glDepthRangef answered it got as far as glGetShaderPrecisionFormat, then
-glShaderBinary: its loader crashes on the first call it cannot get, so all five have to answer.
-
-When the extension is missing, glClearDepthf and glDepthRangef now go through glClearDepth and
-glDepthRange, glGetShaderPrecisionFormat answers what desktop drivers answer (single precision
-floats, 32-bit integers), and glReleaseShaderCompiler and glShaderBinary do nothing (no binary
-formats are listed without the extension). A context that has the
-extension is unchanged.
+From highball-engine 0021
+(https://github.com/gauthierpiarrette/highball-engine).
+---
 
 --- a/dlls/opengl32/unix_wgl.c	2026-10-06 17:04:52
 +++ b/dlls/opengl32/unix_wgl.c	2026-10-06 17:46:26

@@ -1,85 +1,11 @@
-A mouse's raw moves reach Windows at the mouse's own rate, not once per turn of the game window's message loop.
+From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 16:44:32 -0600
+Subject: winemac: Send raw mouse movement from a separate thread.
 
-This repository's change to the Mac driver, on top of 0039 (raw mouse input while a game holds the pointer), whose
-GameController path it changes. Ours, to be offered to WineHQ with 0039. Upstream's X11 driver reads raw motion in
-the window thread's own message pump (winex11.drv/mouse.c), so it waits in the same way.
+Movement was only sent when the window's thread processed messages, about once
+per frame. Clicks and scrolling keep their order relative to movement.
+---
 
-The fault: with a mouse in raw mode, aiming in Deadlock felt jittery, "mostly consistent, but not like on PC".
-Measured in the game with a logging build of the driver (2026-12-13): the mouse reports about every 1.7 ms (about
-600 a second) and every report reached the driver's queue, but the game window's thread handed the moves to Wine's
-server in bursts: gaps between hand-overs of 0.3 ms inside a burst (the median), 15.6 ms at the 90th percentile and
-35 ms at the 99th. The queue is read only when that thread calls PeekMessage, GetMessage, MsgWaitForMultipleObjects
-or GetAsyncKeyState, which a game does once a frame. The queue's rel-into-rel merge keeps every count, so nothing was
-lost, but a frame's movement arrived as one lump. Deadlock reads raw input through SDL 3 (its SDL3.dll is
-release-3.4.0-1183-ga8591d943): SDL's own thread waits on a message-only window with MsgWaitForMultipleObjects
-(QS_RAWINPUT), reads GetRawInputBuffer and stamps the records by spreading the poll's time over the batch
-(src/video/windows/SDL_windowsrawinput.c, and WIN_PollRawInput in SDL_windowsevents.c). Woken once a frame, it gave a
-lump one time and could hand it to the game in this frame or the next.
-
-Now, in raw mode, a mouse's movement (GameController's counts, after 0039's 1 ms batching) goes to Windows from a
-thread of the driver's own as it comes, with NtUserSendHardwareInput. Wine's server turns each move into WM_INPUT
-for the thread that registered for raw input and wakes it at once (queue_mouse_message, queue_rawinput_message; the
-registering process must be in front, or have asked for RIDEV_INPUTSINK, as before). Clicks, wheel turns and keys
-stay on the game window's queue together, as before this patch, so their order among themselves is unchanged; so is
-everything the trackpad and AppKit deliver. Keys keep their order with clicks and wheel turns but not with
-movement: a key can reach Windows behind movement made after it, by up to one turn of the game window's message loop.
-
-The first raw move a window's thread handles starts the thread: a dispatch callback to the PE side, which creates it
-with CreateThread at THREAD_PRIORITY_TIME_CRITICAL, as SDL does its raw input thread. The thread lives in one Unix
-call that never returns, as winewayland's event reader does. A process that never enters raw mode never starts it;
-until it runs, and if it cannot be created, moves keep the window's queue.
-
-The hand-over: cocoa_rawmouse.m's flush adds its counts into one 64-bit word (x and y, 32 bits each) with
-compare-and-swap and wakes the thread with a dispatch semaphore when the word was empty; the thread takes the word
-whole with an atomic exchange, so what arrives while it is in a server call is summed and sent next, and nothing is
-dropped or sent twice. The thread takes no lock and allocates nothing in the driver or in win32u, so ending it
-anywhere leaves none of theirs taken: it waits on the semaphore (libdispatch's, a Mach semaphore underneath;
-libdispatch's own code is not checked) and sends on the Cocoa window's handle, a top-level window's, so it skips
-send_mouse_input's NtUserGetAncestor, which takes win32u's lock and allocates; win32u's send_hardware_message calls
-clip_fullscreen_window only for a button down. Its send never waits for another thread: the server makes only an
-injected input's sender wait (SEND_HWMSG_INJECTED, server/queue.c), so with a low-level mouse hook installed the
-server holds each move until the hook has answered, and the thread goes on sending.
-
-Clicks and wheel turns keep their order against the movement, and no thread ever waits on another:
-
-- the flush chooses a move's route (the word, or the window's queue) and hands the move over under raw_mouse_lock,
-  and a raw-mode click or wheel turn is posted under the same lock, after the counts still waiting in the 1 ms batch
-  have been handed over and with a number of its own. That lock is taken only by the main thread and the
-  GameController queue, never by a Wine thread; holding it they post to a window's queue, whose own lock Wine
-  threads take, as every post to that queue does;
-- from the moment a click or wheel turn is posted until its thread has sent it, new movement takes the window's
-  queue, behind it, so no movement made after it reaches Windows before it. When raw mode stops or the key window
-  changes, one left in a queue holds nothing back after that;
-- before the window's thread sends a raw-mode click or wheel turn, it takes what is still in the word and sends it
-  itself. It does not wait for a send the delivery thread already has in hand: such a click can reach Windows ahead
-  of that one batch of earlier movement (what the mouse moved since the thread's previous send, normally one 1 ms
-  flush), and of nothing else.
-
-If the thread ends outside the process's end (a program can end it, with TerminateThread), Wine ends it through
-pthread_exit, and its key's destructor sends the moves back to the window's queue; a batch it had taken is lost, and
-what the word still holds is sent before the next raw-mode click or wheel turn. A suspended thread blocks no game
-thread: the moves add up in the word until it is resumed or a raw-mode click or wheel turn sends them, and clicks
-and wheel turns go on through the window's queue.
-
-As on Windows, and so kept: WM_INPUT is not merged, so the records queue while their reader is not reading; and a
-game that reads a fixed, small number of mouse records each frame (DirectInput with a small buffer) can lose
-movement with a fast mouse, as it does on Windows. Before this patch the queue's merge happened to hide both.
-
-Unchanged: the trackpad and every AppKit move, click and wheel turn (their route), absolute moves, 0039's 1 ms
-batching and remainder (a click or wheel turn only sends the batch early), the queue's rel-into-rel merge, raw
-mode's SetCursorPos that warps nothing, and what raw mode drops when it stops (the counts not yet flushed). No
-scaling, smoothing or acceleration.
-
-Checked: applies after 0001 to 0059 with no fuzz and no offset; winemac.so and both PE halves build with the engine's
-toolchain with no new warning. New symbols: pthread_key_create and pthread_setspecific (libSystem, already linked),
-and kernel32's CloseHandle, CreateThread, SetThreadPriority and SetThreadDescription (kernel32 already imported). A
-stress test of the hand-over (cocoa_rawmouse.m compiled in, the delivery thread and the window thread mirrored from
-mouse.c, plain and under the thread sanitizer) finds no motion lost or doubled, clicks and wheel turns in their own
-order, and for every one of them the server holding every count reported before it except exactly the batch the
-delivery thread had in hand, and nothing reported after it: with clicks posted inside a flush, with server calls of
-5 ms, and after the delivery thread ended. With the drain, the hold-back, the batch's hand-over or the wheel's number
-broken on purpose it finds them out of that bound. The effect needs a mouse, the screen and a game, so it is checked
-by hand.
 diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
 index 5c9843c..6efb72e 100644
 --- a/dlls/winemac.drv/cocoa_app.h

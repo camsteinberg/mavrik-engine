@@ -1,31 +1,13 @@
-Adopted from highball-engine (https://github.com/gauthierpiarrette/highball-engine, LGPL-2.1-or-later),
-patches/0028-ntdll-crash-on-faults-in-foreign-threads.patch at commit ce8c7de245363c82dea62d5db41d956feb4e1a72 (last
-changed in 0e9cb560a4951babcdd83afad8aecdf4e98c6b38, 2026-10-29, Andrii Rozhanskyi, cyber-prinzesse), unchanged. It
-applies to this series as it is. Its own header follows.
+From: Andrii Rozhanskyi <146123087+cyber-prinzesse@users.noreply.github.com>
+Date: Thu, 29 Oct 2026 15:22:12 +0000
+Subject: ntdll: Terminate the process when a thread without a TEB faults.
 
-A fault on a thread Wine didn't create ends the program instead of hanging it.
+The signal handler read the missing TEB and faulted again, which left the
+process hanging. Metal and D3DMetal run code on such threads.
 
-Apple's libdispatch workers run Metal and D3DMetal code inside the game's
-process, on threads without a TEB. When such a thread faults, segv_handler
-(and trap_handler, fpe_handler) runs on it, and save_context reads the TEB's
-copy of the debug registers first: it faults at 0x2f0 while SIGSEGV is still
-blocked, macOS retries that fault forever, and the faulting thread spins while
-the rest of the process carries on with no frame drawn. GravityMark 1.89
--direct3d12 on D3DMetal 4.0 beta 3 (macOS 27, M2 Max) hangs this way from about
-155,500 asteroids up: the first fault is a NULL read at 0x14 in
--[AGXG14XFamilyResidencySet _commitAddedAllocations:count:removedAllocations:count:]
-under D3DMetal's command replayer (Apple's bug, reported separately; #23).
-
-On macOS each handler now checks NtCurrentTeb() first. Without a TEB it puts
-the signal back to its default action and returns: the faulting load runs
-again and the process ends with SIGSEGV (a trap, which isn't retried, is raised
-again; SIGFPE likewise), so the crash report names the real fault. A fault Wine
-handles on a thread with a TEB takes the same path as before.
-
-Checked on an M2 Max with the r29 ntdll.so rebuilt with this patch:
-GravityMark -direct3d12 at 200,000 asteroids exits with SIGSEGV after 7 s
-instead of hanging; -direct3d11 scores the same as before (9,594 against
-9,653-9,731). Not sent upstream.
+From highball-engine 0028
+(https://github.com/gauthierpiarrette/highball-engine).
+---
 
 --- a/dlls/ntdll/unix/signal_x86_64.c
 +++ b/dlls/ntdll/unix/signal_x86_64.c

@@ -1,19 +1,14 @@
-Adopted from highball-engine (https://github.com/gauthierpiarrette/highball-engine, LGPL-2.1-or-later),
-patches/0024-kernelbase-app-packages-from-the-registry.patch at commit afca574b6624d813a2a7869d348baa5058798504 (last changed in
-621e480bfcdc43ffe780ab863478e5e69ab6804b, 2026-10-13, Gauthier Piarrette), unchanged. Its own header follows.
+From: Gauthier Piarrette <gauthierpiarrette@gmail.com>
+Date: Tue, 13 Oct 2026 20:12:21 +0000
+Subject: kernelbase: Read installed app packages from the registry.
 
-App packages from the registry: GetPackagesByPackageFamily lists the packages registered under
-HKLM\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\PackageRepository\Packages,
-GetPackagePath reads a package's Path there, and PackageFullNameFromId builds the full name they need. wine.inf
-registers the Visual C++ libraries framework package (Microsoft.VCLibs.140.00, pointing at system32, syswow64 for
-WoW64) the way Proton does.
+Implement GetPackagesByPackageFamily() and GetPackagePath(), and register the
+Visual C++ runtime package. Games first sold in the Microsoft Store look it up
+at startup.
 
-Wine's GetPackagesByPackageFamily is a stub that answers success with zero packages (since Wine 8.8), and Forza
-Horizon 4, a former Microsoft Store game whose Steam build still looks up Microsoft.VCLibs.140.00_8wekyb3d8bbwe,
-then never gets past its start with no window (Wine bug 55397, highball#268, also Steelrising). Proton has had
-real implementations since 2021. GetPackagesByPackageFamily, GetPackagePath and PackageFullNameFromId are taken
-from Proton (ValveSoftware/wine, Paul Gofman, LGPL), with the WCHAR ** parameter Windows has; the wine.inf
-entries are Proton's. CrossOver 26.3 had neither GetPackagePath nor PackageFullNameFromId.
+Based on Proton's implementation by Paul Gofman. From highball-engine 0024
+(https://github.com/gauthierpiarrette/highball-engine).
+---
 
 diff --git a/dlls/kernel32/kernel32.spec b/dlls/kernel32/kernel32.spec
 index 6a35f53..852ee11 100644

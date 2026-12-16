@@ -1,15 +1,13 @@
-Adopted from highball-engine (https://github.com/gauthierpiarrette/highball-engine, LGPL-2.1-or-later),
-patches/0002-wined3d-auto-renderer-opengl-first.patch at commit 5a7a000bbe468323d96bdaf9ec5edf24de15e10c, unchanged. Its own header follows.
+From: Gauthier Piarrette <gauthierpiarrette@gmail.com>
+Date: Fri, 04 Sep 2026 13:38:07 +0000
+Subject: wined3d: Prefer the OpenGL renderer.
 
-Automatic wined3d renderer: OpenGL first, as upstream Wine, instead of CrossOver's Vulkan-first hack 18311.
+CrossOver tries Vulkan first, and MoltenVK fails the Direct3D 11 feature checks
+that some game launchers make. This restores the upstream order.
 
-With MoltenVK present the Vulkan adapter is created and then fails the Direct3D 11 feature
-checks: Warframe's 32-bit launcher reported "Checking for D3D11 support on adapter 0 failed
-(0x80004005)" and refused to run, and Rockstar's launcher failed to initialize, both on
-engine builds without this patch (2026-09-04, M1 Pro, macOS 26.6.2). Sikarugir's Wine 10
-engine, on which the same launchers run, takes OpenGL here. An explicit renderer=vulkan in
-WINE_D3D_CONFIG or the registry still selects Vulkan.
-Upstream status: CrossOver-only hack; upstream already behaves this way.
+From highball-engine 0002
+(https://github.com/gauthierpiarrette/highball-engine).
+---
 
 --- a/dlls/wined3d/directx.c	2026-09-04 06:32:27
 +++ b/dlls/wined3d/directx.c	2026-09-04 06:32:27

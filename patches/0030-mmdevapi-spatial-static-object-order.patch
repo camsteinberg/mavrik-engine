@@ -1,19 +1,12 @@
-Adopted from highball-engine (https://github.com/gauthierpiarrette/highball-engine, LGPL-2.1-or-later),
-patches/0022-mmdevapi-spatial-static-object-order.patch at commit afca574b6624d813a2a7869d348baa5058798504 (last changed in
-74d393b73c15c8240d4ff4c75fcb182ecc9c217c, 2026-10-13, Tx), unchanged. Its own header follows.
+From: Tx <243226414+TxCsOffc@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 19:47:13 +0000
+Subject: mmdevapi: Put static spatial audio objects in channel mask order.
 
-CrossOver 26.3 mmdevapi: put spatial audio static objects in WAVEFORMATEXTENSIBLE channel order.
+The side and back channels were swapped in 7.1 output.
 
-Against CrossOver 26.3's dlls/mmdevapi/spatialaudio.c (same code as wine-11.0). Pairs with
-winecoreaudio-crossover26.3-spatial-mixer.patch.
-
-static_mask_to_channels gave the static objects channels in the order of the AudioObjectType list
-(front, centre, LFE, side, back, top, back centre). A WAVEFORMATEXTENSIBLE stream's channels follow the
-speaker bits in ascending order instead, where back left/right (0x10, 0x20) and back centre (0x100) come
-before side left/right (0x200, 0x400). So in a 7.1 or 7.1.4 bed the side and back channels were swapped.
-It also wrote the channel map in list order while objects look it up by AudioObjectType_to_index, so back
-centre (index 16) was never found. Each static object's channel is now the number of mask bits below its
-speaker, stored at its own index; unused entries stay ~0.
+From highball-engine 0022
+(https://github.com/gauthierpiarrette/highball-engine).
+---
 
 diff --git a/dlls/mmdevapi/spatialaudio.c b/dlls/mmdevapi/spatialaudio.c
 index 8ae37cb..b12adb3 100644

@@ -1,50 +1,12 @@
-Wine starts every Windows program from the loader inside the engine's mavrik.app, so macOS can give a full-screen game Game Mode.
+From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
+Date: Fri, 30 Oct 2026 09:32:45 -0400
+Subject: ntdll: Start programs from an app bundle to support Game Mode.
 
-This repository's patch (version 3), after neutron's two hunks: fourlexboehm/neutron at 0ac2574d, wine patches 0003
-(ntdll execs the bundled loader) and 0006 (the loader finds ntdll.so from inside the bundle), by the neutron
-contributors, LGPL-2.1-or-later. neutron names its
-bundle Neutron.app and also takes a per-game bundle from NEUTRON_APP_BUNDLE and NEUTRON_NTDLL; this patch keeps only
-the one shared bundle, so nothing is made at run time.
+macOS only reads the Game Mode keys from a bundle's Info.plist.
+MAVRIK_GAME_MODE=0 uses a second bundle without them.
 
-macOS gives Game Mode to a game in full screen, and it knows an app is a game that supports Game Mode from its
-bundle's Info.plist (LSApplicationCategoryType public.app-category.games and LSSupportsGameMode, with
-GCSupportsGameMode for macOS 14 to 25). A bundle's Info.plist applies to the executable at
-Contents/MacOS/<CFBundleExecutable>. Wine's loader is a bare executable, and version 1 of this patch put the keys in
-its embedded Info.plist (__TEXT,__info_plist): macOS ignored them (the Metal HUD read Game Mode Off and gamepolicyd
-logged nothing, in Wine's full screen and in a full-screen Space). A test bundle around the loader got
-Game Mode On in both (gamepolicyd: "Found game ... labelReason=LSSupportsGameMode (Info.plist)", then "Game mode
-enabled.").
-
-The engine's recipe (scripts/assemble.py) lays lib/wine/x86_64-unix/mavrik.app/Contents/{Info.plist, MacOS/wine},
-the second a copy of the loader, and signs it as a bundle. Beside it, lib/wine/x86_64-unix/without-game-mode/
-mavrik.app is the same bundle without the three Game Mode keys and with its own identifier
-(org.mavrik.engine.wine.without-game-mode), for a player who turns Game Mode off for a game (version 3). This patch:
-- dlls/ntdll/unix/loader.c, init_paths: wineloader, the file every Windows program is exec'd from, becomes
-  <ntdll_dir>/mavrik.app/Contents/MacOS/wine when that file is executable; otherwise it stays <ntdll_dir>/wine, as
-  before. With MAVRIK_GAME_MODE=0 in the environment (exactly "0"; any other value or none keeps Game Mode) it is
-  <ntdll_dir>/without-game-mode/mavrik.app/Contents/MacOS/wine instead, or <ntdll_dir>/wine without that bundle, so
-  "off" never gives Game Mode. Wine passes the variable to every process the program starts, as it passes
-  WINEPRELOADERAPPNAME, so a launcher's game follows it. Both bundles have the same folder name, so macOS's Local
-  Network prompt reads "mavrik" for either, and the same CFBundleName, so a program started with no link reads
-  "mavrik" either way. Patch 0007's link named after the game is made to wineloader, so it now points into the bundle: the window
-  server keeps the link's name, and the kernel runs the bundle's file, whose bundle macOS reads.
-- dlls/ntdll/unix/loader.c, create_tempdir (CW HACK 22144): the folder's ntdll.so link points at ntdll.so, three
-  folders up from the bundle's loader (four from the one without Game Mode), not at a file beside it that does not
-  exist. Each loader has its own link folder (the folder is named after the loader's inode), so a game's link
-  carries its name in both states.
-- loader/main.c, try_dlopen: a loader running from mavrik.app/Contents/MacOS finds ntdll.so three folders up (four
-  from without-game-mode/mavrik.app), as one in loader/ finds it in the build tree.
-
-Why a second bundle and not the bare loader for "off" (version 3): the bare loader differs from the bundle in more
-than Game Mode. A program started from it with no link reads "wine" in the menu bar, and the process has another
-identity for macOS (activation and the Local Network prompt). The second bundle changes only the Game Mode keys, so
-turning Game Mode off changes only Game Mode, and measuring on against off measures Game Mode alone.
-
-Version 1's three keys in loader/wine_info.plist.in are gone: they did nothing, and the bundle's Info.plist holds
-them now.
-
-Upstream status: Mavrik's own layout (the bundle's name and place are this engine's), not offered. A WineHQ offer
-would need a configurable bundle; the Game Mode finding is offered as a note with the engine's other upstream offers.
+Based on patches from neutron (https://github.com/fourlexboehm/neutron).
+---
 
 diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
 index b336af3..a3bffc8 100644

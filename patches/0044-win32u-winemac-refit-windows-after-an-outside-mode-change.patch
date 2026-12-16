@@ -1,48 +1,10 @@
-A game's window refits the screen when the Mac's display mode changes while it plays.
+From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
+Date: Tue, 03 Nov 2026 20:01:50 -0500
+Subject: win32u: Update windows after the host changes the display mode.
 
-This repository's patch to win32u and winemac (version 2), to be offered to WineHQ. It is
-Mavrik's own; nothing is copied. It uses upstream Wine's own machinery for emulated display modes (win32u's virtual and
-raw monitor rects, map_window_rects_virt_to_raw and update_window_state, Wine 9 and later) and changes only when it
-runs. Upstream Wine master (checked 2026-11-03: dlls/win32u/defwnd.c, dlls/winemac.drv/display.c and gdi.c, and
-Proton's bleeding-edge and proton_10.0 defwnd.c) has the same code, so the fault is upstream's too, on X11 as on the
-Mac.
-
-The fault: with EmulateModeset=y, which Mavrik sets in every prefix, a mode change made outside Wine (System
-Settings' "Larger Text", another app, a display that changes its mode) keeps the game's virtual mode and changes
-only the physical one (win32u add_modes). The desktop window's WM_DISPLAYCHANGE handler compared only the virtual
-screen rect, found it unchanged and returned, so update_children_window_state never ran and every window kept its
-old raw rect. In testing, switching a 14-inch MacBook Pro from 1512x982 to 1352x878 points for 20 s left
-ABZU (DXMT) and Civ VI (D3DMetal) full screen at 0,0 1512x982 and Rogue Legacy (OpenGL) windowed at 76,75 1360x800,
-so the picture was cut off at the right and bottom until the mode came back.
-
-Now:
-- win32u: the desktop also compares the raw virtual screen rect and, when it changed, updates its children's window
-  state. Each window is mapped onto the new raw screen the way upstream maps a game's own emulated mode: a
-  full-screen window gets the whole new raw monitor (stretched if the aspect ratio differs), and other windows scale
-  with the screen around its centre, as a graphics card's scaler shows a mode on a panel of another size. The game
-  sees no change: its mode, window rect and client size stay the same and no WM_DISPLAYCHANGE, WM_SIZE or
-  WM_WINDOWPOSCHANGED reaches it, so it resets nothing. When only the raw screen changed, the cursor clip (kept in raw
-  coordinates) is reset and the foreground window clipped again, as display_mode_changed does after a program's own
-  mode change; otherwise a game holding the pointer would stay confined to the old raw rect. A clip the game set
-  itself is dropped until the game sets it again, as upstream already does for its own mode changes.
-- winemac: each GUI thread that gets a DISPLAYS_CHANGED event resets the process's device data (desktop rect, Retina
-  state, the main display's size in millimetres) and reads it again through device_init, as
-  macdrv_ChangeDisplaySettings already resets it after its own change, so with RetinaMode=y the monitors the desktop
-  reads and the frames the game's process sets agree on the new mode (Retina mode is on only in the mode Wine started
-  in; Wine bug 42973). macdrv_get_desktop_rect now calls device_init too, so the data is read once per change and
-  marked valid.
-Why scale rather than make the outside mode the game's new virtual mode: under an emulated mode the program's display
-did not change, and telling a running game its display changed (WM_DISPLAYCHANGE, a new monitor size) makes many
-games reset their device or leave full screen; the scaler keeps the game as it was and only its picture moves. On
-Windows the system sends WM_DISPLAYCHANGE to every top-level window and the program decides.
-
-Not covered: a Vulkan swapchain decides on present scaling when it is made (win32u vulkan.c), so after the refit the
-game gets VK_SUBOPTIMAL_KHR; DXVK and most engines then make a new swapchain, and one that ignores it shows an
-unscaled picture.
-
-Checked: applies after patches 0001 to 0043 with no fuzz; win32u.so and winemac.so build with the
-engine's toolchain and configure with no new warning, and without this patch both rebuild byte-identical to
-revision 12's.
+With emulated display modes the virtual screen stays the same, so windows kept
+their old position and size on the physical screen.
+---
 
 diff --git a/dlls/win32u/defwnd.c b/dlls/win32u/defwnd.c
 index 4d55ed53..d81db061 100644

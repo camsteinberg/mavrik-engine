@@ -1,35 +1,13 @@
-Adopted from highball-engine (https://github.com/gauthierpiarrette/highball-engine, LGPL-2.1-or-later),
-patches/0013-ntdll-nx-compat-from-main-image-permanent-under-rosetta.patch at commit afca574b6624d813a2a7869d348baa5058798504 (last changed in
-122d64f8352eafb43a2a18034a2e2738291c76bf, 2026-09-25, Gauthier Piarrette), unchanged. Its own header follows.
+From: Alexander Theißen <alex@theissen.io>
+Date: Sun, 06 Sep 2026 11:26:31 +0400
+Subject: ntdll: Keep no-exec on under Rosetta and decide it from the main executable.
 
-From 539aa62220ad23a390ce9f2a1c99ee5d3831907b Mon Sep 17 00:00:00 2001
-From: =?UTF-8?q?Alexander=20Thei=C3=9Fen?= <alex@theissen.io>
-Date: Sun, 6 Sep 2026 11:26:31 +0400
-Subject: [PATCH] ntdll: Keep no-exec on under Rosetta and decide it from the
- main executable.
+Loading a single DLL without the NX flag turned data execution prevention off
+for the whole process.
 
-Wine turned data execution prevention off for the whole process as soon as
-any loaded module lacked IMAGE_DLLCHARACTERISTICS_NX_COMPAT. Windows does
-not do that for a DLL: the flag of the main executable decides, and only the
-application compatibility database switches DEP off later. Check the flag on
-the main image only.
-
-Turning it off sets force_exec_prot, which adds PROT_EXEC to every readable
-mapping for the rest of the process. Under Rosetta a writable and executable
-page costs a Mach round trip on first touch, so a process with DEP off turns
-every allocation into a fault storm (athei/wine-build#3 measured a 190x
-frame time difference from a single LoadLibrary). An old main executable
-without the flag, or a program calling SetProcessDEPPolicy, does the same.
-
-Under Rosetta treat DEP as permanently on, as the Windows AlwaysOn policy
-does: ProcessExecuteFlags reports MEM_EXECUTE_OPTION_PERMANENT and a request
-to turn it off fails with STATUS_ACCESS_DENIED. WINE_DISABLE_NX_COMPAT=0
-restores the Windows behaviour on any host, and any other value keeps DEP
-permanently on everywhere.
+From highball-engine 0013
+(https://github.com/gauthierpiarrette/highball-engine).
 ---
- dlls/ntdll/loader.c       | 16 +++++++++++++---
- dlls/ntdll/unix/process.c | 34 ++++++++++++++++++++++++++++++++--
- 2 files changed, 45 insertions(+), 5 deletions(-)
 
 diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
 index e1aea34fb5d..0a34640807e 100644

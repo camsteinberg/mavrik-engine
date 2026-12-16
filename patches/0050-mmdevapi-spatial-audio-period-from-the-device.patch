@@ -1,18 +1,14 @@
-Spatial audio tells a game the device's real period, not a fixed 10 ms.
+From: Huw Davies <huw@codeweavers.com>
+Date: Thu, 29 Oct 2026 08:27:14 +0000
+Subject: mmdevapi: Retrieve the period from the device.
 
-From upstream Wine (wine-mirror/wine, LGPL-2.1-or-later): commit 8891603b59c12a61b156e7b36499123dc1ad49ed by Huw
-Davies, "mmdevapi: Retrieve the period from the device." (2026-10-29, Wine 11.21), unchanged. It came after
-CrossOver 26.3.0 and applies to this series with no fuzz.
+Fixes da0b08472b4b46b202618056ad7c784b0f51acc8
 
-Since patch 0009 (upstream da0b0847) the Mac driver reports the device's real period (512 frames at 48 kHz is
-10.67 ms), but ISpatialAudioClient::GetMaxFrameCount still assumed 10 ms, so a game that places sounds through
-Windows' spatial audio objects was told it could write fewer frames than each period asks for. It now asks the
-device for its period; upstream's message names it as the fix of da0b0847.
+We do have a test for this, but there's a margin for error that
+we were still within.
 
-With this series: on the default endpoint, 0043 resolves the device to the current default output, as for every
-other period query.
-
-Upstream status: in Wine master since 11.21. Remove when the pinned CrossOver sources carry it.
+(cherry picked from commit 8891603b59c12a61b156e7b36499123dc1ad49ed)
+---
 
 diff --git a/dlls/mmdevapi/spatialaudio.c b/dlls/mmdevapi/spatialaudio.c
 index b12adb3..7b68a2e 100644

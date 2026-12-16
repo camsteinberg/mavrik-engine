@@ -1,28 +1,12 @@
-A display change reaches the game once, not many times a second while an HDR picture changes its brightness.
+From: Tim Clem <tclem@codeweavers.com>
+Date: Wed, 01 Jul 2026 11:05:47 -0700
+Subject: winemac.drv: Detect display changes with CGDisplayRegisterReconfigurationCallback.
 
-From upstream Wine (wine-mirror/wine, LGPL-2.1-or-later): commit 3dcb1a565ae9a7cd085156c1f0a55b487907b893 by Tim
-Clem, "winemac.drv: Detect display changes with CGDisplayRegisterReconfigurationCallback." (2026-07-01, Wine
-11.14), hand-merged with this series' patch 0040. Four of its five hunks are unchanged.
+applicationDidChangeScreenParameters: fires many times a second when the HDR
+headroom changes.
 
-The fault, in upstream's words: applicationDidChangeScreenParameters: "fires many times a second when the HDR
-headroom changes and spuriously on other occasions (e.g. switching between spaces)". Each time, the Mac driver sent
-DISPLAYS_CHANGED to every Wine thread with a window, which read the screens again, and it reset window levels and
-the mouse's motion baseline. The Mac driver now takes display changes from CoreGraphics' reconfiguration callback
-(on the main thread, skipping the "begin" call of each change), and the windows and views that followed AppKit's
-notification follow the driver's own instead.
-
-The hand-merge: 0040 (FitBelowNotch) added two calls to the old handler, which upstream removes. Both move into the
-new handler at the same places: macdrv_refresh_notch_strips() before DISPLAYS_CHANGED is sent, so the Unix side
-reads the new strips, and updateNotchBackdrops at the end, now after the driver's notification, so each window has
-already worked out whether it covers a screen when the black windows are placed. Both read [NSScreen screens] at
-the same moment as upstream's own observers (the windows' updateFullscreen), so they see the same screens.
-
-With this series: 0044 refits windows from DISPLAYS_CHANGED (macdrv_displays_changed), which the new handler still
-sends on every reconfiguration, including a mode change made outside Wine (System Settings' Larger Text). 0015
-watches Space changes with its own notice. No other patch observed AppKit's notification.
-
-Upstream status: in Wine master since 11.14. Remove when the pinned CrossOver sources carry it, and keep 0040's two
-calls in its handler.
+(backported from commit 3dcb1a565ae9a7cd085156c1f0a55b487907b893)
+---
 
 diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
 index 6f5c7e9..5c9843c 100644

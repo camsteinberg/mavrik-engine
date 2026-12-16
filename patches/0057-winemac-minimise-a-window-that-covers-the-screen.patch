@@ -1,59 +1,10 @@
-A window that covers the screen reaches the Dock when Windows minimises it, though 0034 hides the Dock.
+From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
+Date: Sun, 06 Dec 2026 21:37:21 -0500
+Subject: winemac: Allow full-screen windows to be minimized while the Dock is hidden.
 
-This repository's change to the Mac driver, a follow-up to 0034 (it changes 0034's updateFullscreenWindows; without
-0034 the Dock is never hidden by Wine and the change does nothing visible). To be offered to WineHQ with 0034.
-
-AppKit ignores -miniaturize: while the application's presentation options hide the Dock: the window stays on screen
-and no windowDidMiniaturize: comes. Measured with a plain Cocoa app (no Wine), one borderless miniaturizable window:
-it is minimised at every window level from 0 to 27, covering the screen or 800x500; with
-NSApplicationPresentationHideDock | NSApplicationPresentationHideMenuBar set it stays on screen in all of them; with
-the two options taken off just before the call it is minimised. Put back right after the call, the window is
-minimised but windowDidMiniaturize: never comes.
-
-0034 sets those options in -[WineApplicationController updateFullscreenWindows] while Wine is the active app and one
-of its windows covers a screen. So a covering window that Windows minimised (setMacDrvState with the minimised state)
-stayed on screen: Windows had it minimised (WS_MINIMIZE, at -32000,-32000), the Mac window stayed, empty (white under
-the light appearance, dark under the dark one), and every way back waits for the Mac window to come back from the
-Dock, so the game stayed an empty window until it was quit. The Sims 4 met this whenever it lost the foreground:
-after a Cmd-Tab away, and when the EA app took the Windows foreground while the game's Mac app stayed active.
-
-Now updateFullscreenWindows does not count a window that Windows has minimised. The window keeps Windows' state
-(win32Minimized), written only by setMacDrvState, from the state every call carries (also the calls whose
-minimized_valid is false: after a restore from the Dock, macdrv_window_did_unminimize clears data->minimized before
-SC_RESTORE, so the style change that follows reports minimised = FALSE without minimized_valid). When that state
-changes, setMacDrvState calls updateFullscreenWindows, before it miniaturizes the window. So:
-- Minimise: the Dock and menu bar are shown through 0034's own function (with its cursor reapply), then
-  [super miniaturize:nil] runs. An updateFullscreenWindows during the animation (activation, a Space change, another
-  window) leaves the window out, so the Dock is not hidden again before windowDidMiniaturize:.
-- A window minimised while ordered out (pendingMinimize in -orderBelow:orAbove:activate:): the state is set before
-  the window is ordered in, so the updateFullscreenWindows that runs there leaves it out, and the miniaturize after it
-  is not ignored.
-- Restore started by Windows: the state is cleared first; windowDidDeminiaturize: then hides the Dock again.
-- Restore from the Dock or by Cmd-Tab (unminimizeWindowIfNoneVisible): windowDidDeminiaturize: leaves the window
-  out while Windows still has it minimised; did_unminimize and SC_RESTORE (0047) clear WS_MINIMIZE, setMacDrvState
-  clears the state and calls updateFullscreenWindows, which hides the Dock again.
-In every case the Dock and menu bar hide again only after Windows clears WS_MINIMIZE (macdrv_SetWindowStyle passes
-the style change to setMacDrvState); if the program refuses the restore, or its thread does not pump messages, they
-stay shown.
-No other code reads the state; no timer.
-
-Seen on The Sims 4 with the first form of this change (which took the two options off directly before
-[super miniaturize:nil]): every minimise reached the Dock (macdrv_window_did_minimize) and every Cmd-Tab back restored
-the game, drawing, without a click (did_unminimize, the foreground set by 0047, SW_RESTORE). This form is the same at
-that call and adds the order-in path and the animation.
-
-Measured with this form on Mavrik's Direct3D 11 test program (a colour per second from a fixed list, a capture each
-second), against today's engine:
-| case | today | with this change |
-| the game's sequence: topmost covering popup in DXGI full screen, another program takes the foreground, the probe leaves full screen and minimises, then restores itself 5 s later | stays on screen, empty, menu bar hidden; no windowDidMiniaturize: | in the Dock with the menu bar shown; back drawing the colour due, menu bar hidden again |
-| two minimise and restore cycles 300 ms apart | not run | ends on screen, drawing, menu bar hidden |
-| a titled window minimised, 5 s, restored | Dock, stays, back | the same |
-| a covering window hidden, minimised, shown (pendingMinimize) | stays on screen, empty | in the Dock; back drawing on restore |
-| the white-probe cases none, a1, a1n, f, g (0056) | live | live |
-The first form left the pendingMinimize case on screen, empty, as today.
-
-Not tested: a restore from the Dock and Cmd-Tab with this form (only the first form, on the real game), Stage
-Manager, a macOS full-screen Space, two displays.
+AppKit ignores miniaturize: while the presentation options hide the Dock. Don't
+count windows that are being minimized as full-screen.
+---
 
 diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 --- a/dlls/winemac.drv/cocoa_app.m

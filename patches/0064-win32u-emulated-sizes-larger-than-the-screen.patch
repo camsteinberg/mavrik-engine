@@ -1,68 +1,10 @@
-A game can set a full-screen size larger than the Mac's screen, and the picture is scaled down to fit.
+From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 19:22:57 -0600
+Subject: win32u: Accept emulated display modes larger than the screen.
 
-This repository's change to win32u, on upstream Wine's own machinery for emulated display modes (the virtual and raw
-monitor rects). Upstream Wine master has the same code and the same limit (checked 2026-12-15 at 2c6bc069d4).
-
-The fault: with EmulateModeset=y, which Mavrik sets in every prefix, the size list ends at the screen's size in points
-(1512x982 on a 14-inch MacBook Pro), and ChangeDisplaySettings refuses any size that is not on the list. D3DMetal asks
-for the game's size as it is, where DXMT takes the closest listed one, so a saved or default size larger than that is
-refused (-2, DISP_CHANGE_BADMODE). A game that also sizes its own window then has a window that large on a screen that
-did not change, and it hangs over the right and bottom edges. ABZU on D3DMetal showed only its top left part that way,
-at 1920x1080 (its size at a first start) and at a saved 3024x1964.
-
-Now, under EmulateModeset, a size larger than the screen in at least one direction is accepted, up to four times the
-screen's size in both. Its depth, frequency and orientation must be those of a listed mode, as before; D3DMetal passes
-on no frequency, whatever the game asked for. The game then reads that size as its mode, screen and monitor, and Wine
-maps it onto the real screen as it already does for a smaller size: scaled, centred, its shape kept, with black bars
-where the shape differs from the screen's. The pointer and a pointer clip are scaled with it.
-
-Why four times: twice the screen leaves out sizes games do ask for. 3840x2160, saved on a PC, is 2.2 to 2.6 times a
-MacBook's default size. A MacBook Pro's own 3024x1964 is more than twice the screen when the picture is fitted below
-the camera (1512x945, FitBelowNotch) or with the Mac's Larger Text (1352x878). Nothing in the mapping depends on the
-number; four times still turns away nonsense. Refusing a size helps only a game that then falls back to a smaller one.
-
-The size list and CDS_TEST answer as before: a larger size is not enumerated, and CDS_TEST still refuses it. So a game
-that picks the largest size on the list, or that tests a table of its own, ends up with the same sizes as without this
-patch, and DXMT, which picks from the list, sees no change. A game that tests before it sets stays refused. Only a
-direct change is accepted. Wine's own Direct3D 8 and 9 and DirectDraw make one without looking at the list, as an OpenGL
-or Vulkan game does that calls ChangeDisplaySettings itself: where such a size was an error before, the game now gets
-it, drawn at that size and scaled down. Without EmulateModeset and in a virtual desktop nothing changes. The size goes
-back as any other does: when the game leaves full screen, or when its process ends, if it set the mode with
-CDS_FULLSCREEN, as D3DMetal does. With CDS_UPDATEREGISTRY a larger size can now be saved as the one to go back to, as a
-listed one could; every later reset then goes to it until the last program in the prefix ends (the key is volatile).
-
-The middle of the screen: a game that steers by putting the pointer back in the middle for every frame must read it
-there. map_monitor_rect scales around exact middles, which are half a point on a screen with an odd height (1728x1117,
-1512x945); at a larger size, where a point of the screen is more than one of the game's, 960,540 read back as 960,541
-and the view turned by itself. For sizes larger than the screen, the pointer and its clip are now scaled around whole
-middles instead. Windows and the work area keep the exact ones, or a full-screen window would start a point above the
-screen; so do the window positions the Mac driver reports back (map_window_rect_raw_to_virt). On a screen and at a
-size with even numbers the two are the same. Sizes that fit the screen map as before, the pointer included.
-
-Limits:
-- Away from the middle, a pointer position set and read back can differ by 1 (by 2 at 5120x2880 on 1512x982).
-- The pointer moves in whole points of the screen, so at most larger sizes it never reads the picture's last row or
-  column, and at some not the first: at 1920x1080 on 1512x982 never row 1079, at 2560x1440 not the last column either,
-  at 3840x2160 also not row 0, and at 3456x2234 on 1728x1117 row 0 and the last column. At a few it can read 1 outside
-  the picture at an edge, as at some smaller sizes.
-- In raw mouse mode (0039, 0061) one count still moves the pointer one point of the screen, 2.5 of the game's pixels at
-  3840x2160 on 1512x982. Games that read WM_INPUT get the counts themselves.
-- The Mac driver sizes a Metal view with a whole-number DPI, as for smaller sizes: at 1920x1080 and at 3840x2160 on
-  1512x982 it is 8 points too wide and about 5 too high, 10 and 7 on 1470x956, and that much of the picture's right and
-  bottom edges is cut off. 3024x1964 on 1512x982 fits exactly.
-- A window another program opens while a larger size is set (a launcher, a crash reporter) can be left outside the
-  screen when the size goes back.
-
-Checked: applies after 0001 to 0063 with no fuzz and no offset; only win32u.so changes, with no new warning, and
-without this patch it builds byte for byte as revision 16's. With D3DMetal and a stand-in for the Mac driver that
-reports a screen and opens no window, a Direct3D 12 test program that sizes its own window has revision 16's fault at
-1920x1080 and 3024x1964, and with this patch its window lies inside the screen; the same at 3840x2160, on the other
-screens named above and with a second screen, and the mode goes back when the program leaves or is killed. On nine such
-screens the middle of every larger size read back as set 200 times in a row, with and without a clip. The functions
-taken from this file were run on 11 million requests and on 13 million points and rects: whatever was accepted before
-gets the same answer, CDS_TEST always does, sizes that fit map as before, and at larger sizes windows do. On a real
-1512x982 screen the test program's picture was seen in place at 1920x1080, 3024x1964 and 3840x2160, with an earlier
-build that maps the same on that screen. Not yet run in a game that had the fault.
+Scale the picture down to fit. The request was refused before, and games that
+size their own window then extended past the edges of the screen.
+---
 
 diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
 index 4721733..8789b65 100644

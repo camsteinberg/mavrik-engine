@@ -1,21 +1,13 @@
-Adopted from highball-engine (https://github.com/gauthierpiarrette/highball-engine, LGPL-2.1-or-later),
-patches/0006-kernelbase-per-exe-command-line-append.patch at commit ce8c7de245363c82dea62d5db41d956feb4e1a72
-(Gauthier Piarrette), unchanged. It has no header of its own; this one is this repository's.
+From: Gauthier Piarrette <gauthierpiarrette@gmail.com>
+Date: Fri, 04 Sep 2026 22:53:00 +0000
+Subject: kernelbase: Support extra command line options per program.
 
-kernelbase: a registry value appends start options to one named program.
+Append the CommandLineAppend value from the program's AppDefaults key when it is
+started by another process.
 
-HKCU\Software\Wine\AppDefaults\<program>.exe\CommandLineAppend (REG_SZ) is appended, after a space, to
-the command line of every process created from a file with that name. Proton keeps a fixed table in the
-same function for the same need; a registry value lets a launcher set it per Windows folder.
-
-The fault it is for: the Rockstar Games Launcher's sign-in window, drawn by Social Club's browser
-(SocialClubHelper.exe, CEF 143), stays fully transparent. The window belongs to the browser process, and
-Chromium draws it from a second, GPU process, whose DXMT swapchain refuses a window of another process.
-Launcher.exe starts SocialClubHelper.exe with its own fixed switch list, so a switch given to the
-launcher never reaches the browser (8 launcher starts on revision 13: no helper command line carried
---in-process-gpu or --disable-gpu). This value is the only way to hand the browser such a switch.
-
-The FIXME line it logs is hidden under WINEDEBUG=fixme-all, as a launcher runs games.
+From highball-engine 0006
+(https://github.com/gauthierpiarrette/highball-engine).
+---
 
 diff -ruN a/dlls/kernelbase/process.c b/dlls/kernelbase/process.c
 --- a/dlls/kernelbase/process.c	2026-09-04 15:52:59

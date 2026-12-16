@@ -1,40 +1,10 @@
-ntdll: programs named in MAVRIK_PREPEND_SKIP do not get WINEDLLPATH_PREPEND's folders.
+From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 21:44:24 -0500
+Subject: ntdll: Add MAVRIK_PREPEND_SKIP.
 
-This repository's patch, on 0018. Not for WineHQ, which has no WINEDLLPATH_PREPEND.
-
-The fault: a launcher puts Apple's D3DMetal in front of DXMT for a whole game session through
-WINEDLLPATH_PREPEND (0018), so every program of the session gets it, the game's own launcher too.
-D3DMetal has d3d10, d3d11, dxgi, d3d12, d3d12core and nvapi64, and no d3d10core, d3d10_1 or d2d1.
-A 64-bit program that draws with Direct2D then gets the engine's d2d1 and d3d10_1, DXMT's d3d10core
-and D3DMetal's d3d11, which does not export D3D11CoreCreateDevice, and the process aborts at its
-first Direct2D device ("unimplemented function D3D11.DLL.D3D11CoreCreateDevice"). The Rockstar
-Games Launcher ends this way in front of every DirectX 12 Rockstar game. Linking the export would
-not be enough: on D3DMetal's own device, Direct2D's CreateDeviceContext fails with E_NOTIMPL.
-
-What it does: MAVRIK_PREPEND_SKIP lists programs, separated by ';' (entries are Windows names, and a
-full path holds ':'). Each entry is a file name or the end of a Windows path, matched without case
-against the end of the program's path at a '\' boundary, so "Launcher.exe" names every program of
-that name and "Rockstar Games\Launcher\Launcher.exe" only that one. A process whose main program
-matches drops the folders WINEDLLPATH_PREPEND added before its first DLL loads (start_main_thread,
-right after the load order reads the program's name from the same path), so it loads the engine's
-own builtins, as in a session without the prepend: DXMT's d3d11, dxgi, d3d10core and nvapi64, and
-Wine's d3d12. Every other process keeps the prepended folders. Each process decides by its own
-path; both variables pass to its children in the Unix environment, so a listed launcher still
-starts its game with D3DMetal, and a listed child of an unlisted program skips. WINEDLLPATH and
-folders added later at run time are kept. WINEDEBUG=+loaddll logs the skip.
-
-Measured with tools/d2dprobe.c and D3DMetal 4.0b3 in front, as a launcher sets it: unlisted, the
-probe's D3D10CreateDevice1 aborts as above; listed, it loads DXMT's d3d11, the device is made, and
-Direct2D on a D3D11 device clears a texture that reads back red in every pixel. A listed program
-maps DXMT's dxgi and nvapi64 and none of D3DMetal's DLLs; an unlisted one in the same session maps
-D3DMetal's d3d11, dxgi, d3d12, d3d12core and nvapi64. The same variable on an engine without this
-patch changes nothing.
-
-Limits: the process's WINEDLLDIRn variables (its Windows environment, built before the program is
-known) still name the prepended folders; only the prefix bootstrap and 16-bit lookups read them. A
-main program that is itself a builtin (in system32) is loaded before the decision.
-CX_APPLEGPTK_LIBD3DSHARED_PATH is left alone, so a listed program still registers its code
-regions through D3DMetal's libd3dshared, as every program of the session does.
+Lists programs that ignore WINEDLLPATH_PREPEND. D3DMetal doesn't support
+Direct2D, which some game launchers use to draw their windows.
+---
 
 --- a/dlls/ntdll/unix/loader.c
 +++ b/dlls/ntdll/unix/loader.c
