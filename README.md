@@ -40,6 +40,13 @@ This is not CrossOver. It is built from the Wine sources CodeWeavers publishes
 
 The [issues](https://github.com/camsteinberg/mavrik-engine/issues) have the rest.
 
+## Your files
+
+Windows programs are not isolated from the player's files. Wine runs them as the player's own macOS
+user, its `Z:` drive is the whole Mac, and a new Windows folder's Documents, Downloads, Music, Pictures
+and Videos are links to the player's own. A game, its launcher or anything they start can read and
+change whatever the player can, as a program on Windows can.
+
 ## Bugs
 
 A game that misbehaves on this engine is a bug for this repository: open an
