@@ -116,6 +116,7 @@ x86 "$SRC/configure" \
     LDFLAGS="-Wl,-headerpad_max_install_names" \
     i386_CC="ccache i686-w64-mingw32-gcc" x86_64_CC="ccache x86_64-w64-mingw32-gcc" \
     ac_cv_lib_soname_vulkan= ac_cv_lib_soname_MoltenVK=libMoltenVK.dylib \
+    ac_cv_func_pipe2=no \
     > configure.log 2>&1 || { tail -200 config.log; exit 1; }
 # The bridge must be built against the very Wine the engine is: the same configuration, to the line.
 if ! cmp -s include/config.h "$WORK/wine-install/.build/config.h"; then
