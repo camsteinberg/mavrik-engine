@@ -86,9 +86,9 @@ bad input, and the gate must fail for that gate's reason:
 A bridge release is a prerelease on this repository's releases page, tagged
 `steam-bridge-r<revision>-engine-r<engine revision>`. It pairs with exactly one engine release, the
 revision in its name: `steam-bridge-r1-engine-r5` goes with `11.0-cx26.3.0-r5` and no other engine, and
-`steam-bridge-r1-engine-r6` with `11.0-cx26.3.0-r6`, and `steam-bridge-r1-engine-r7` with `11.0-cx26.3.0-r7`. A new
-engine revision gets its own bridge build and
-prerelease.
+`steam-bridge-r1-engine-r6` with `11.0-cx26.3.0-r6`, and `steam-bridge-r1-engine-r7` with `11.0-cx26.3.0-r7`. From
+engine r14 on the bridge is revision 2: `steam-bridge-r2-engine-r14` and later. A new engine revision gets its own
+bridge build and prerelease.
 
 A bridge prerelease carries:
 

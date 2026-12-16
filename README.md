@@ -35,6 +35,8 @@ This is not CrossOver. It is built from the Wine sources CodeWeavers publishes
 - Hitches at scene loads come back on every launch, because DXMT creates its pipelines again. Last
   measured on r5 ([#4](https://github.com/camsteinberg/mavrik-engine/issues/4)).
 - No native arm64 build yet, so everything depends on Rosetta 2 ([#7](https://github.com/camsteinberg/mavrik-engine/issues/7)).
+- r14 to r16 do not start on macOS 26: Wine crashes at its first step, because their `ntdll.so` calls
+  `pipe2`, which macOS has only from 27.0. Revision 17 builds Wine without it.
 
 The [issues](https://github.com/camsteinberg/mavrik-engine/issues) have the rest.
 
@@ -54,11 +56,13 @@ D3DMetal is Apple's, not part of this engine. The build never uses it and no eng
 it.
 
 For Direct3D 12 games, Mavrik shows Apple's licence and, only after the player accepts it, downloads
-Apple's unmodified image from this repository's
-[`d3dmetal-4.0b3`](https://github.com/camsteinberg/mavrik-engine/releases/tag/d3dmetal-4.0b3) release.
-That file is under Apple's Game Porting Toolkit licence, not the LGPL. It is hosted here only so
-Mavrik can fetch it; Mavrik is free, and Apple's licence allows non-commercial distribution (section
-2A(iii) of `License.rtf` inside the image).
+Apple's unmodified image from one of this repository's releases:
+[`d3dmetal-4.0b4`](https://github.com/camsteinberg/mavrik-engine/releases/tag/d3dmetal-4.0b4), the current
+one, on macOS 27 and later, and
+[`d3dmetal-4.0b3`](https://github.com/camsteinberg/mavrik-engine/releases/tag/d3dmetal-4.0b3) on macOS 26,
+since 4.0 beta 4 needs macOS 27. Those files are under Apple's Game Porting Toolkit licence, not the
+LGPL. They are hosted here only so Mavrik can fetch them; Mavrik is free, and Apple's licence allows
+non-commercial distribution (section 2A(iii) of `License.rtf` inside each image).
 
 ## What it is built from
 
@@ -83,9 +87,10 @@ app) is not in the engine. It is built from Proton's source as its own archive
 
 - `11.0-cx26.3.0-rN` is engine revision N: the archive, its SHA-256, the gate results, the build
   record, and the source of every LGPL and MPL part in it.
-- `steam-bridge-r1-engine-rN` is the Steam bridge built against that revision.
+- `steam-bridge-r2-engine-rN` is the Steam bridge built against that revision, from r14 on
+  (`steam-bridge-r1-engine-rN` before).
 - `inputs-…` releases mirror build inputs whose own addresses are not stable.
-- `d3dmetal-4.0b3` is Apple's file ([above](#d3dmetal)).
+- `d3dmetal-4.0b4` and `d3dmetal-4.0b3` are Apple's files ([above](#d3dmetal)).
 
 Releases start at r3. Revisions 1 and 2 were never published.
 

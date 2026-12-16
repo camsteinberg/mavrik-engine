@@ -34,8 +34,8 @@ mpeg2dec and dtsdec (GPL or patent-encumbered).
 
 Not in the engine: D3DMetal. It is Apple's, under Apple's Game Porting Toolkit licence, not the LGPL.
 The build never uses it and no engine archive contains it. This repository hosts Apple's unmodified
-image on its `d3dmetal-4.0b3` release only so Mavrik can fetch it, after a player accepts Apple's
-licence ([README](README.md#d3dmetal)).
+images on its `d3dmetal-4.0b4` and `d3dmetal-4.0b3` releases only so Mavrik can fetch them, after a player
+accepts Apple's licence ([README](README.md#d3dmetal)).
 
 Not in the engine: Valve's Steam bridge (lsteamclient and the steam.exe stub). It is built from
 [`bridge/`](bridge/) as its own archive, with its own licence folder: lsteamclient under Valve's
