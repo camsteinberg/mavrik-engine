@@ -2,7 +2,9 @@
 """Release helpers.
 
   release.py collect INPUTS WORK DEST   copy the corresponding source of every LGPL or MPL part into DEST;
-                                        refuse if any part's source is not pinned in inputs.json
+                                        refuse if any part's source is not pinned in inputs.json, or if the
+                                        recipe checkout has uncommitted changes. The recipe archive is
+                                        git archive of the commit WORK's build record names
   release.py notes INPUTS NAME RUN_ID   print the release notes
 
 A release carries the engine, its checksum, and the source of every part whose licence asks for
@@ -16,10 +18,13 @@ role "source", or an entry in "release_sources") stops the release.
 import json
 import os
 import shutil
+import subprocess
 import sys
-import tarfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# The recipe folders and files the recipe archive carries (never bridge/, which has its own release).
+RECIPE_PARTS = ["README.md", "NOTICE.md", "LICENSE", "inputs.json", "docs", "patches", "dxmt", "scripts", "tools",
+                ".github"]
 NEEDS_SOURCE = ["wine", "gmp", "nettle", "gnutls", "wine-mono", "wine-gecko", "dxmt",
                 "media:gstreamer", "media:glib", "media:ffmpeg", "media:proxy-libintl", "media:mpg123",
                 "media:cerbero"]
@@ -36,7 +41,19 @@ def sources(doc):
     return have
 
 
+def git(*args):
+    r = subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f"refusing to publish: git {' '.join(args)} failed: {r.stderr.strip()}")
+    return r.stdout
+
+
 def collect(inputs_path, work, dest):
+    changed = git("status", "--porcelain")
+    if changed:
+        sys.exit("refusing to publish: the recipe checkout has uncommitted changes:\n" + changed.rstrip())
+    name = open(os.path.join(work, "out", "name")).read().strip()
+    commit = json.load(open(os.path.join(work, "out", name, "build-info.json")))["recipe_commit"]
     doc = json.load(open(inputs_path))
     paths = json.load(open(os.path.join(work, "downloads", "paths.json")))
     have = sources(doc)
@@ -55,10 +72,9 @@ def collect(inputs_path, work, dest):
         for key, entry in have[comp]:
             name = entry.get("file") or os.path.basename(entry["url"])
             shutil.copy(paths[key], os.path.join(dest, name))
-    with tarfile.open(os.path.join(dest, "mavrik-engine-recipe.tar.gz"), "w:gz") as t:
-        for name in ("README.md", "NOTICE.md", "LICENSE", "inputs.json", "docs", "patches", "dxmt", "scripts", "tools", ".github"):
-            t.add(os.path.join(REPO, name), arcname=name,
-                  filter=lambda i: None if "__pycache__" in i.name else i)
+    # The recipe as the build record names it, not the working tree, which may have moved on since the build.
+    git("archive", "--format=tar.gz", "-o", os.path.abspath(os.path.join(dest, "mavrik-engine-recipe.tar.gz")),
+        commit, "--", *RECIPE_PARTS)
     print("\n".join(sorted(os.listdir(dest))))
 
 
