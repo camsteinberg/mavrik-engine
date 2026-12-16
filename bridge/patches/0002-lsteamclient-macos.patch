@@ -6,7 +6,7 @@ Same needs NotProton found (NotProtonNot/NotProton lsteamclient/), written here 
 - unix_steam_input_manual.cpp: a macOS branch for the keysym lookup (no X11 table; returns 0).
 - unix_private.h: the SDK's wchar.h first, before winbase.h's wcsncpy error macro (libc++ reads it later).
 - Makefile.in: UNIX_LIBS = -lc++, since this tree's makedep links Unix libraries with clang, not clang++.
-Proven in an earlier test build with Spacewar through the Mac Steam app. This patch changes Valve's
+This patch changes Valve's
 lsteamclient, so it is under lsteamclient's own licence (lsteamclient/LICENSE, the Steamworks SDK licence),
 not this repository's.
 

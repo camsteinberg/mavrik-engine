@@ -27,7 +27,6 @@ can be changed or withdrawn alone.
     forward to a native `steam` is logged and dropped, because forwarding would open Steam's window.
 - **The engine's own tree**: the bridge is compiled in a clone of the engine's patched Wine sources,
   configured exactly as the engine (config.h must match), with the engine's toolchain and caches.
-  An earlier test build proved this route with Spacewar.
 
 ## Building
 
