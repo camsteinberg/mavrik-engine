@@ -11,6 +11,10 @@ WORK/gates/results.json and to the job summary when GITHUB_STEP_SUMMARY is set.
 The gates:
   relocatable   every Mach-O file: no load path, id or run path outside /usr/lib and /System
                 that is absolute; every file is x86_64 only
+  weakimports   every Mach-O file: each weak import from macOS (a symbol dyld leaves at address 0
+                where macOS lacks it, so a call there crashes) is on a reviewed list with its reason:
+                macOS 26.0, the oldest Mavrik runs on, has it, or the code checks for it before the
+                call. Weak imports from the engine's own libraries and C++ names are left out
   dlopen        every bundled library loads on this machine with the build's own install
                 folders moved away, and nothing loads from outside the engine and macOS
   pe32          the 32-bit Windows half is there: syswow64's ntdll.dll is a 32-bit PE, with
@@ -298,6 +302,157 @@ def gate_relocatable(engine, ctx):
     if count == 0:
         problems.append("no Mach-O files found")
     return not problems, f"{count} Mach-O files swept", problems
+
+
+# What the gate reads in a Mach-O file (mach-o/loader.h, mach-o/nlist.h): the load commands that name a library, in
+# the order a symbol's library ordinal counts them (LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB,
+# LC_LAZY_LOAD_DYLIB, LC_LOAD_UPWARD_DYLIB), and the symbol table.
+DYLIB_COMMANDS = {0xc, 0x80000018, 0x8000001f, 0x20, 0x80000023}
+LC_SYMTAB, MH_TWOLEVEL, N_STAB, N_TYPE, N_EXT, N_WEAK_REF = 0x2, 0x80, 0xe0, 0x0e, 0x01, 0x0040
+LIBSYSTEM = "/usr/lib/libSystem.B.dylib"
+FRAMEWORK = "/System/Library/Frameworks/{0}.framework/Versions/*/{0}"
+WINEMETAL = "lib/wine/x86_64-unix/winemetal.so"
+# Weak imports from macOS, each checked by hand (revision 17): macOS 26.0 has the symbol (the 27.2 SDK's availability,
+# compiled for each version named here), or the code checks for it before the call. A function newer than the
+# deployment target (14.0) is imported weakly without a word, which is how revision 16's ntdll.so came to call
+# pipe2 (macOS 27) unchecked. (file, library, symbols, why each is safe)
+WEAK_IMPORTS_REVIEWED = [
+    ("lib/wine/x86_64-unix/ntdll.so", LIBSYSTEM,
+     "_os_sync_wait_on_address _os_sync_wait_on_address_with_timeout _os_sync_wake_by_address_any",
+     "macOS 14.4; sync.c calls them only after __builtin_available(macOS 14.4)"),
+    ("lib/wine/x86_64-unix/ntdll.so", LIBSYSTEM, "___ulock_wait2",
+     "private, macOS 11; msync.c (patch 0010) calls it only after __builtin_available(macOS 11.0)"),
+    ("*", LIBSYSTEM, "__availability_version_check",
+     "the compiler's runtime behind __builtin_available and @available, which checks for it before the call"),
+    ("*", LIBSYSTEM, "___darwin_check_fd_set_overflow", "macOS 11; FD_SET's own header checks for it before the call"),
+    ("*", LIBSYSTEM, "_dispatch_once_f", "macOS 10.6"),
+    ("lib/liborc-0.4.0.dylib", LIBSYSTEM, "_pthread_jit_write_protect_np _pthread_jit_write_protect_supported_np",
+     "macOS 11"),
+    ("lib/libSDL3.dylib", FRAMEWORK.format("CoreHaptics"),
+     "_OBJC_CLASS_$_CHHapticDynamicParameter _OBJC_CLASS_$_CHHapticEvent _OBJC_CLASS_$_CHHapticEventParameter "
+     "_OBJC_CLASS_$_CHHapticPattern _CHHapticDynamicParameterIDHapticIntensityControl "
+     "_CHHapticEventParameterIDHapticIntensity _CHHapticEventTypeHapticContinuous",
+     "macOS 10.15; SDL links the framework weakly"),
+    ("lib/libSDL3.dylib", FRAMEWORK.format("UniformTypeIdentifiers"), "_OBJC_CLASS_$_UTType", "macOS 11"),
+    ("lib/libMoltenVK.dylib", FRAMEWORK.format("Metal"), "_OBJC_CLASS_$_MTLResidencySetDescriptor", "macOS 15"),
+    ("lib/wine/x86_64-unix/opencl.so", FRAMEWORK.format("OpenCL"),
+     "_clCreateImage2D _clCreateImage3D _clEnqueueBarrier _clEnqueueMarker _clEnqueueWaitForEvents _clUnloadCompiler",
+     "OpenCL 1.0, macOS 10.6"),
+    # DXMT links its frameworks weakly as a whole (src/winemetal/unix/meson.build), so winemetal.so takes everything
+    # from them weakly.
+    (WINEMETAL, FRAMEWORK.format("Metal"),
+     "_MTLCommonCounterSetTimestamp _MTLCopyAllDevices _MTLGetShaderCachePath _MTLSetShaderCachePath "
+     + " ".join("_OBJC_CLASS_$_MTL" + c for c in (
+         "BinaryArchiveDescriptor BlitPassDescriptor CaptureDescriptor CaptureManager CompileOptions "
+         "ComputePipelineDescriptor CounterSampleBufferDescriptor DepthStencilDescriptor FunctionConstantValues "
+         "HeapDescriptor IndirectCommandBufferDescriptor MeshRenderPipelineDescriptor RenderPassDescriptor "
+         "RenderPipelineDescriptor ResidencySetDescriptor SamplerDescriptor SharedEventListener SharedTextureHandle "
+         "TextureDescriptor TileRenderPipelineDescriptor").split()),
+     "macOS 15 or older; MTLGetShaderCachePath and MTLSetShaderCachePath are private, and DXMT's own CI links "
+     "them against macOS 15.1's SDK"),
+    (WINEMETAL, FRAMEWORK.format("CoreGraphics"),
+     "_CGColorSpaceCreateWithName _CGColorSpaceRelease _CGDisplayMirrorsDisplay _CGGetOnlineDisplayList "
+     "_CGMainDisplayID _kCGColorSpaceExtendedLinearSRGB _kCGColorSpaceITUR_2020_sRGBGamma _kCGColorSpaceITUR_2100_PQ "
+     "_kCGColorSpaceSRGB", "macOS 12 or older"),
+    (WINEMETAL, FRAMEWORK.format("ColorSync"),
+     "_ColorSyncProfileCopyTag _ColorSyncProfileCreateWithDisplayID _ColorSyncProfileCreateWithName "
+     "_kColorSyncGenericRGBProfile _kColorSyncSigBlueColorantTag _kColorSyncSigGreenColorantTag "
+     "_kColorSyncSigMediaWhitePointTag _kColorSyncSigRedColorantTag", "macOS 10.13 or older"),
+    (WINEMETAL, FRAMEWORK.format("CoreFoundation"),
+     "___CFConstantStringClassReference _CFDataGetBytePtr _CFDataGetLength _CFRelease _CFRunLoopAddSource "
+     "_CFRunLoopGetCurrent _CFRunLoopPerformBlock _CFRunLoopRun _CFRunLoopSourceCreate _CFRunLoopStop "
+     "_CFRunLoopWakeUp _kCFRunLoopCommonModes _OBJC_CLASS_$_NSArray _OBJC_CLASS_$_NSData _OBJC_CLASS_$_NSURL",
+     "macOS 10.13 or older"),
+    (WINEMETAL, FRAMEWORK.format("Foundation"),
+     "_NSLog _OBJC_CLASS_$_NSAutoreleasePool _OBJC_CLASS_$_NSFileManager _OBJC_CLASS_$_NSProcessInfo "
+     "_OBJC_CLASS_$_NSString _OBJC_CLASS_$_NSThread", "macOS 10.13 or older"),
+    (WINEMETAL, FRAMEWORK.format("AppKit"), "_OBJC_CLASS_$_NSScreen _OBJC_CLASS_$_NSView", "macOS 10.13 or older"),
+    (WINEMETAL, "/usr/lib/libobjc.A.dylib",
+     "_OBJC_CLASS_$_NSObject _OBJC_METACLASS_$_NSObject __objc_empty_cache _objc_alloc _objc_alloc_init "
+     "_objc_autoreleasePoolPop _objc_autoreleasePoolPush _objc_enumerationMutation _objc_lookUpClass _objc_msgSend "
+     "_objc_msgSendSuper2 _objc_msgSend_stret _objc_opt_class _objc_opt_isKindOfClass _objc_release _objc_retain",
+     "the Objective-C runtime's own calls, which clang emits only for a deployment target that has them (15.0)"),
+]
+
+
+def weak_imports(path):
+    """{(symbol, library)} for every weak import of a Mach-O file, in every architecture: an undefined symbol marked
+    N_WEAK_REF, whose address dyld leaves at 0 when the library lacks it. library is the path the symbol's library
+    ordinal names, or "(flat namespace)" when any loaded image may give it."""
+    data = open(path, "rb").read()
+    if data[:4] == b"\xca\xfe\xba\xbe":
+        arches = [struct.unpack_from(">iiIII", data, 8 + 20 * i) for i in range(struct.unpack_from(">I", data, 4)[0])]
+        slices = [data[o:o + n] for _, _, o, n, _ in arches]
+    else:
+        slices = [data]
+    found = set()
+    for s in slices:
+        if s[:4] != b"\xcf\xfa\xed\xfe":
+            raise ValueError("not a 64-bit Mach-O file")
+        ncmds, _, flags = struct.unpack_from("<III", s, 16)
+        off, libraries, symtab = 32, [], None
+        for _ in range(ncmds):
+            cmd, size = struct.unpack_from("<II", s, off)
+            if cmd in DYLIB_COMMANDS:
+                name = struct.unpack_from("<I", s, off + 8)[0]
+                libraries.append(s[off + name:off + size].split(b"\0", 1)[0].decode("utf-8", "replace"))
+            elif cmd == LC_SYMTAB:
+                symtab = struct.unpack_from("<IIII", s, off + 8)
+            off += size
+        if not symtab:
+            continue
+        symoff, nsyms, stroff, _ = symtab
+        for i in range(nsyms):
+            strx, ntype, _, desc, value = struct.unpack_from("<IBBHQ", s, symoff + 16 * i)
+            if ntype & (N_STAB | N_TYPE) or not ntype & N_EXT or value or not desc & N_WEAK_REF:
+                continue  # not an undefined weak reference (a common symbol has a value)
+            ordinal = desc >> 8
+            if not flags & MH_TWOLEVEL or ordinal == 0xfe:
+                library = "(flat namespace)"
+            else:
+                library = libraries[ordinal - 1] if 1 <= ordinal <= len(libraries) else f"(library ordinal {ordinal})"
+            found.add((s[stroff + strx:].split(b"\0", 1)[0].decode("utf-8", "replace"), library))
+    return found
+
+
+def weak_import_problems(engine):
+    """(problems, Mach-O files read, reviewed weak imports, list entries nothing matched)"""
+    problems, files, kept, used = [], 0, 0, set()
+    for path in walk(engine):
+        if not is_macho(path):
+            continue
+        files += 1
+        rel = os.path.relpath(path, engine)
+        try:
+            imports = weak_imports(path)
+        except (ValueError, struct.error) as e:
+            problems.append(f"{rel}: its symbols could not be read ({e})")
+            continue
+        for symbol, library in sorted(imports):
+            # The engine's own libraries come with it. C++ names (__Z) are weak by the language's rules for inline and
+            # template code, not by their age.
+            if library.startswith("@") or symbol.startswith("__Z"):
+                continue
+            entry = next((i for i, (path_pattern, lib_pattern, symbols, _) in enumerate(WEAK_IMPORTS_REVIEWED)
+                          if fnmatch.fnmatchcase(rel, path_pattern) and fnmatch.fnmatchcase(library, lib_pattern)
+                          and symbol in symbols.split()), None)
+            if entry is None:
+                problems.append(f"{rel}: {symbol} from {library} is a weak import not on the reviewed list")
+            else:
+                kept += 1
+                used.add(entry)
+    unused = [f"{p} {lib}" for i, (p, lib, _, _) in enumerate(WEAK_IMPORTS_REVIEWED) if i not in used]
+    return problems, files, kept, unused
+
+
+def gate_weakimports(engine, ctx):
+    problems, files, kept, unused = weak_import_problems(engine)
+    if files == 0:
+        problems.append("no Mach-O files found")
+    detail = f"{files} Mach-O files read; {kept} weak imports from macOS on the reviewed list"
+    if unused:
+        detail += f"; {len(unused)} list entries matched nothing ({', '.join(unused)})"
+    return not problems, detail, problems
 
 
 def gate_dlopen(engine, ctx):
@@ -2277,9 +2432,9 @@ def gate_epicstandin(engine, ctx):
     return not problems, f"{EPIC_STANDIN}: " + "; ".join(seen), problems
 
 
-GATES = [("relocatable", gate_relocatable), ("dlopen", gate_dlopen), ("pe32", gate_pe32),
-         ("winemac", gate_winemac), ("addons", gate_addons), ("wine", gate_wine), ("fonts", gate_fonts),
-         ("media", gate_media), ("licences", gate_licences), ("nogpl", gate_nogpl),
+GATES = [("relocatable", gate_relocatable), ("weakimports", gate_weakimports), ("dlopen", gate_dlopen),
+         ("pe32", gate_pe32), ("winemac", gate_winemac), ("addons", gate_addons), ("wine", gate_wine),
+         ("fonts", gate_fonts), ("media", gate_media), ("licences", gate_licences), ("nogpl", gate_nogpl),
          ("identity", gate_identity), ("buildpaths", gate_buildpaths), ("dxmt", gate_dxmt), ("d3d11", gate_d3d11),
          ("d2d", gate_d2d), ("playback", gate_playback), ("steamredirect", gate_steamredirect),
          ("dockname", gate_dockname), ("controllers", gate_controllers), ("gamemode", gate_gamemode),

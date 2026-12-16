@@ -91,6 +91,10 @@ build refuses any input without a pinned hash.
   step succeeds; ccache keeps the next build fast.
 - `MACOSX_DEPLOYMENT_TARGET` is 14.0 for everything built here. DXMT's own files need
   macOS 15.
+- Wine's configure is told `pipe2` is missing (`ac_cv_func_pipe2=no`). macOS has it only from 27.0,
+  and with the 27.2 SDK configure finds it, so `ntdll.so` would import it weakly and crash on any
+  older macOS. Wine then uses `pipe()` and `fcntl()`, as it did with SDK 26. The `weakimports` gate
+  catches the next function of that kind.
 
 ## Releases
 

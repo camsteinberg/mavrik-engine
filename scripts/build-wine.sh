@@ -42,6 +42,10 @@ cd "$BUILD"
 # headers an error (macOS has none); left alone, the Mac driver links OpenGL.framework.
 # MoltenVK is named by its file name only (ac_cv_lib_soname_MoltenVK): the engine carries its
 # own copy and Wine opens it by that name from the engine's lib folder.
+# pipe2 is off (ac_cv_func_pipe2=no): macOS has it only from 27.0, and with a newer SDK than the
+# deployment target configure finds it, so ntdll.so imports it weakly and calls it unchecked. On an
+# older macOS that call jumps to address 0 and every Wine start crashes. Without it Wine uses pipe()
+# and fcntl(), as with SDK 26. The weakimports gate catches the next such function.
 x86 "$SRC/configure" \
     --prefix=/opt/mavrik-engine \
     --enable-archs=i386,x86_64 \
@@ -59,6 +63,7 @@ x86 "$SRC/configure" \
     LDFLAGS="-Wl,-headerpad_max_install_names" \
     i386_CC="ccache i686-w64-mingw32-gcc" x86_64_CC="ccache x86_64-w64-mingw32-gcc" \
     ac_cv_lib_soname_vulkan= ac_cv_lib_soname_MoltenVK=libMoltenVK.dylib \
+    ac_cv_func_pipe2=no \
     || { tail -200 config.log; exit 1; }
 
 need() {  # need NAME TEST-DESCRIPTION COMMAND...
@@ -72,6 +77,8 @@ need FreeType      grep -q '^#define SONAME_LIBFREETYPE ' include/config.h
 need GnuTLS        grep -q '^#define SONAME_LIBGNUTLS ' include/config.h
 need SDL2          grep -q '^#define SONAME_LIBSDL2 ' include/config.h
 need Vulkan        grep -q '^#define SONAME_LIBVULKAN "libMoltenVK.dylib"' include/config.h
+if grep -q '^#define HAVE_PIPE2 ' include/config.h; then echo "::error::configure turned pipe2 on"; exit 1; fi
+echo "configure left out pipe2"
 grep '^#define SONAME_' include/config.h
 
 ccache -z >/dev/null || true

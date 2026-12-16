@@ -6,6 +6,13 @@ property the case breaks):
 
 - **relocatable**: every Mach-O file is swept with `otool`; no path outside `/usr/lib` and `/System`
   may be absolute.
+- **weakimports**: every Mach-O file's symbol table is read for weak imports from macOS. dyld leaves such a
+  symbol at address 0 when the Mac's macOS lacks it, so calling it unchecked crashes. A function newer than the
+  deployment target is imported weakly with no error: that is how revision 16's `ntdll.so` came to call `pipe2`
+  (macOS 27) unchecked, so every Wine start crashed on macOS 26. Each weak import must be on a reviewed list in
+  `gates.py`, with its reason: macOS 26.0, the oldest Mavrik runs on, has the symbol, or the code checks for it
+  before the call. Weak imports from the engine's own libraries, and C++ names, are left out. The self-test row is
+  a library that imports `pipe2` weakly.
 - **dlopen**: every bundled library loads on the build machine with the build's own folders moved
   away, and nothing loads from outside the engine and macOS.
 - **pe32**: the 32-bit Windows half is there (`i386-windows/ntdll.dll` is a 32-bit PE).

@@ -238,6 +238,26 @@ def run(engine, work):
     case(results, "relocatable", "a library with the run path /usr/local/opt/fake/lib",
          G.gate_relocatable(os.path.join(tmp, "reloc"), ctx)[2], r"LC_RPATH /usr/local/opt/fake/lib")
 
+    # weakimports: a library that imports pipe2 (macOS 27) weakly, as revision 16's ntdll.so did. Beside it, a library
+    # with a weak import from a library inside the engine, which the gate leaves out.
+    weak = os.path.join(tmp, "weak")
+    inside = os.path.join(weak, "lib", "libinside.dylib")
+    cc(LIB_C, inside, "-install_name", "@rpath/libinside.dylib")
+    weak_user = os.path.join(weak, "lib", "libweakuser.dylib")
+    cc("int mavrik_selftest_value(void) __attribute__((weak_import));\n"
+       "int mavrik_selftest_user(void) { return mavrik_selftest_value ? mavrik_selftest_value() : 0; }\n",
+       weak_user, "-install_name", "@rpath/libweakuser.dylib", inside)
+    if ("_mavrik_selftest_value", "@rpath/libinside.dylib") not in G.weak_imports(weak_user):
+        raise SystemExit("selftest setup: the library made to import from inside the engine weakly does not")
+    ok, _, problems = G.gate_weakimports(weak, ctx)
+    if not ok:
+        raise SystemExit(f"selftest setup: a weak import from inside the engine should pass, got {problems}")
+    cc("int pipe2(int fd[2], int flags) __attribute__((weak_import));\n"
+       "int mavrik_selftest_pipe(int *fd) { return pipe2 ? pipe2(fd, 0) : -1; }\n",
+       os.path.join(weak, "lib", "libpipe2.dylib"), "-install_name", "@rpath/libpipe2.dylib")
+    case(results, "weakimports", "a library importing pipe2 (macOS 27) weakly, as revision 16's ntdll.so did",
+         G.gate_weakimports(weak, ctx)[2], r"^lib/libpipe2\.dylib: _pipe2 from /usr/lib/libSystem\.B\.dylib ")
+
     # dlopen: a bundled library that needs one left behind in a build folder, which is masked.
     build_only = os.path.join(tmp, "build-only")
     dep = os.path.join(build_only, "libdep.dylib")
