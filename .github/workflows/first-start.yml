@@ -1,0 +1,58 @@
+# Starts published engines on macOS 26, the oldest macOS Mavrik supports (scripts/first-start.sh).
+# The build Mac runs a newer macOS, so a start that only fails on an older one does not show there.
+name: first start on macOS 26
+
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: "Release tags to start, as a JSON list"
+        default: '["11.0-cx26.3.0-r16"]'
+  push:
+    branches: [first-start]
+
+permissions:
+  contents: read
+
+jobs:
+  first-start:
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(inputs.tags || '["11.0-cx26.3.0-r13", "11.0-cx26.3.0-r16"]') }}
+    env:
+      TAG: ${{ matrix.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Rosetta
+        run: |
+          if ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sudo /usr/sbin/softwareupdate --install-rosetta --agree-to-license
+          fi
+          /usr/bin/arch -x86_64 /usr/bin/true
+
+      - name: Download the engine and check its SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --pattern "mavrik-engine-$TAG.tar.xz*"
+          shasum -a 256 -c "mavrik-engine-$TAG.tar.xz.sha256"
+          mkdir engine
+          tar -xf "mavrik-engine-$TAG.tar.xz" -C engine
+
+      - name: First start
+        run: |
+          wine="$(find engine -path '*/bin/wine' | head -1)"
+          bash scripts/first-start.sh "$(dirname "$(dirname "$wine")")"
+
+      - name: Crash reports
+        if: failure()
+        run: |
+          sleep 10
+          for f in "$HOME"/Library/Logs/DiagnosticReports/*.ips; do
+            [ -f "$f" ] || continue
+            echo "== $f"; head -c 6000 "$f"; echo
+          done
