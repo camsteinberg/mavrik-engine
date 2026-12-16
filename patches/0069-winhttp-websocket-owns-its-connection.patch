@@ -1,0 +1,39 @@
+From: Alexandre <101008368+alexandreunitypro@users.noreply.github.com>
+Date: Tue, 27 Oct 2026 10:00:11 +0000
+Subject: winhttp: Move the connection from the request to the WebSocket.
+
+A read of the empty 101 response put the connection back in the keep-alive
+pool, and the next request to that host reused it while the WebSocket still
+read from it. A write on the request after the upgrade now fails.
+
+From MetalHorizon 0002 (https://github.com/alexandreunitypro/MetalHorizon-FH6-Mac-Launcher),
+licensed LGPL-2.1 by its author, without its change to net.c, and with the
+write check from highball-engine 0061.
+---
+
+diff --git a/dlls/winhttp/request.c b/dlls/winhttp/request.c
+index 3a191cb..3270e14 100644
+--- a/dlls/winhttp/request.c
++++ b/dlls/winhttp/request.c
+@@ -3340,7 +3340,8 @@ static DWORD write_data( struct request *request, const void *buffer, DWORD to_w
+     DWORD ret;
+     int num_bytes;
+ 
+-    ret = netconn_send( request->netconn, buffer, to_write, &num_bytes, NULL );
++    if (!request->netconn) ret = ERROR_WINHTTP_INCORRECT_HANDLE_STATE;
++    else ret = netconn_send( request->netconn, buffer, to_write, &num_bytes, NULL );
+ 
+     if (async)
+     {
+@@ -3541,8 +3542,10 @@ HINTERNET WINAPI WinHttpWebSocketCompleteUpgrade( HINTERNET hrequest, DWORD_PTR
+     InitializeSRWLock( &socket->send_lock );
+     init_queue( &socket->send_q );
+     init_queue( &socket->recv_q );
+-    netconn_addref( request->netconn );
++    /* The connection belongs to the WebSocket now. Left on the request, a read of the empty
++     * 101 response would put it back in the keep-alive pool while the WebSocket still uses it. */
+     socket->netconn = request->netconn;
++    request->netconn = NULL;
+ 
+     netconn_set_timeout( socket->netconn, FALSE, socket->keepalive_interval );
+ 

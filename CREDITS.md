@@ -13,6 +13,7 @@ Each patch names its author.
 | [athei/wine](https://github.com/athei/wine) | Socket and controller patches by Alexander Theißen |
 | [winecx-gptk](https://github.com/frankea/winecx-gptk) | An MSync patch by Adam Franke, and the approach to testing a finished engine |
 | [Recall](https://github.com/AsherJN/recall) | The design of raw mouse input, by Josh Nelson |
+| [MetalHorizon](https://github.com/alexandreunitypro/MetalHorizon-FH6-Mac-Launcher) | The WinHTTP WebSocket fix, by Alexandre |
 | [MacPorts](https://www.macports.org) | `WINEDLLPATH_PREPEND`, from the game-porting-toolkit port |
 | Wine merge request [11880](https://gitlab.winehq.org/wine/wine/-/merge_requests/11880) | The transparent cursor, by Elvin Hayatov |
 
