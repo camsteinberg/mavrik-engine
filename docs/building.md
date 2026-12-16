@@ -24,7 +24,8 @@ bash scripts/pack.sh WORK       # the .tar.xz and its .sha256
 
 Every release so far, revisions 3 to 16, was built on my Mac by these scripts and passed every gate
 and self-test row the recipe had at the time (13 gates at revision 3, 23 at revision 16). Each release
-carries its gate results and its build record.
+carries its gate results and its build record. Revision 17, the recipe here, is not built or released
+yet.
 
 ## Inputs
 
