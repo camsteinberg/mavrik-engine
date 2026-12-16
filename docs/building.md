@@ -22,10 +22,10 @@ bash scripts/pack.sh WORK       # the .tar.xz and its .sha256
   workflow) and uploads the engine, its checksum and the gate results as the run's artifact. It has
   never completed a run, so treat it as untested.
 
-Every release so far, revisions 3 to 16, was built on my Mac by these scripts and passed every gate
-and self-test row the recipe had at the time (13 gates at revision 3, 23 at revision 16). Each release
-carries its gate results and its build record. Revision 17, the recipe here, is not built or released
-yet.
+Every release so far, revisions 3 to 17, was built on my Mac by these scripts and passed every gate
+the recipe had at the time (13 gates at revision 3, 24 at revision 17), and every self-test row, except
+at revision 17: its three gates that draw on the screen (d3d11, d2d, dockname) passed in a run of their
+own, and their self-test rows were not run. Each release carries its gate results and its build record.
 
 ## Inputs
 
