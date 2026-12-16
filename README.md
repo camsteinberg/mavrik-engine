@@ -24,10 +24,11 @@ The current version is based on Wine 11.0, from the CrossOver 26.3 sources.
 
 ## Usage
 
-Mavrik installs and updates the engine automatically. To use it on its own, download an archive from
-[Releases](https://github.com/camsteinberg/mavrik-engine/releases/latest), extract it and run:
+Mavrik installs and updates the engine automatically. To use it on its own, download the archive from
+[Releases](https://github.com/camsteinberg/mavrik-engine/releases/latest) and run:
 
 ```sh
+tar -xf mavrik-engine-*.tar.xz && cd mavrik-engine-*/
 export WINEPREFIX="$HOME/prefix" WINEARCH=wow64 WINEMSYNC=1
 ./bin/wine game.exe
 ```
@@ -64,7 +65,7 @@ Do not report problems with this build to WineHQ, CodeWeavers or DXMT. Security 
 ## License
 
 Mavrik Engine is licensed under the [LGPL 2.1 or later](LICENSE). The Steam bridge includes code under
-[Valve's licenses](bridge/README.md#licence). Third-party components are listed in [NOTICE.md](NOTICE.md), and
+[Valve's licenses](bridge/README.md#license). Third-party components are listed in [NOTICE.md](NOTICE.md), and
 contributors in [CREDITS.md](CREDITS.md).
 
 CrossOver is a trademark of CodeWeavers. D3DMetal is distributed separately under Apple's license. This project

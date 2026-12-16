@@ -1,11 +1,11 @@
-# Parts and licences
+# Parts and licenses
 
-Every part the engine carries, where it comes from, and its licence. Exact versions, addresses and
+Every part the engine carries, where it comes from, and its license. Exact versions, addresses and
 SHA-256 values are in [`inputs.json`](inputs.json). Inside each engine, `licences/` holds the full
-licence texts and copyright notices, `licences/COMPONENTS.tsv` lists the parts, and
+license texts and copyright notices, `licences/COMPONENTS.tsv` lists the parts, and
 `licences/FILES.tsv` names the part every file belongs to.
 
-| Part | Source | Licence | In the engine |
+| Part | Source | License | In the engine |
 |---|---|---|---|
 | Wine 11.0 | CodeWeavers' CrossOver 26.3.0 sources, media.codeweavers.com | LGPL-2.1-or-later | `bin/`, `lib/wine/`, `share/wine/` |
 | Third-party code built into Wine's own files | Wine's `libs/` (zlib, libpng, libjpeg, libtiff, lcms2, libxml2, libxslt, mpg123, FAudio, FluidSynth, vkd3d, musl, LDAP, capstone, compiler-rt, GSM, JPEG XR, LibTomCrypt) | each its own (BSD, MIT, zlib, LGPL and others), texts in `licences/wine/libs/` | inside Wine's files |
@@ -32,16 +32,16 @@ licence texts and copyright notices, `licences/COMPONENTS.tsv` lists the parts, 
 Not in the media component on purpose: x264, x265, a52dec, libdvdread, libdvdnav, OpenH264,
 mpeg2dec and dtsdec (GPL or patent-encumbered).
 
-Not in the engine: D3DMetal. It is Apple's, under Apple's Game Porting Toolkit licence, not the LGPL.
+Not in the engine: D3DMetal. It is Apple's, under Apple's Game Porting Toolkit license, not the LGPL.
 The build never uses it and no engine archive contains it. This repository hosts Apple's unmodified
 images on its `d3dmetal-4.0b4` and `d3dmetal-4.0b3` releases only so Mavrik can fetch them, after a player
-accepts Apple's licence.
+accepts Apple's license.
 
 Not in the engine: Valve's Steam bridge (lsteamclient and the steam.exe stub). It is built from
-[`bridge/`](bridge/) as its own archive, with its own licence folder: lsteamclient under Valve's
-Steamworks SDK licence, steam.exe under BSD-3-Clause, both carrying Wine's start-up code (LGPL).
+[`bridge/`](bridge/) as its own archive, with its own license folder: lsteamclient under Valve's
+Steamworks SDK license, steam.exe under BSD-3-Clause, both carrying Wine's start-up code (LGPL).
 lsteamclient also compiles in Proton's `lsteamclient/cxx.h` (CodeWeavers, LGPL-2.1-or-later), whose
-source is in Proton's tarball. The engine's licence step refuses those files, so they are never listed
+source is in Proton's tarball. The engine's license step refuses those files, so they are never listed
 as Wine's.
 
 A release also carries the corresponding source of every LGPL and MPL part (see
