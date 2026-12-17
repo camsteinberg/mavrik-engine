@@ -4,15 +4,16 @@ Subject: winhttp: Move the connection from the request to the WebSocket.
 
 A read of the empty 101 response put the connection back in the keep-alive
 pool, and the next request to that host reused it while the WebSocket still
-read from it. A write on the request after the upgrade now fails.
+read from it. A write or a second upgrade on the request now fails.
 
 From MetalHorizon 0002 (https://github.com/alexandreunitypro/MetalHorizon-FH6-Mac-Launcher),
 licensed LGPL-2.1 by its author, without its change to net.c, and with the
-write check from highball-engine 0061.
+write check from highball-engine 0061. The check in
+WinHttpWebSocketCompleteUpgrade() is added here.
 ---
 
 diff --git a/dlls/winhttp/request.c b/dlls/winhttp/request.c
-index 3a191cb..3270e14 100644
+index 3a191cb..4756eb0 100644
 --- a/dlls/winhttp/request.c
 +++ b/dlls/winhttp/request.c
 @@ -3340,7 +3340,8 @@ static DWORD write_data( struct request *request, const void *buffer, DWORD to_w
@@ -25,7 +26,20 @@ index 3a191cb..3270e14 100644
  
      if (async)
      {
-@@ -3541,8 +3542,10 @@ HINTERNET WINAPI WinHttpWebSocketCompleteUpgrade( HINTERNET hrequest, DWORD_PTR
+@@ -3511,6 +3512,12 @@ HINTERNET WINAPI WinHttpWebSocketCompleteUpgrade( HINTERNET hrequest, DWORD_PTR
+         SetLastError( ERROR_WINHTTP_INCORRECT_HANDLE_TYPE );
+         return NULL;
+     }
++    if (!request->netconn)
++    {
++        release_object( &request->hdr );
++        SetLastError( ERROR_WINHTTP_INCORRECT_HANDLE_STATE );
++        return NULL;
++    }
+     if (!(socket = calloc( 1, sizeof(*socket) )))
+     {
+         release_object( &request->hdr );
+@@ -3541,8 +3548,10 @@ HINTERNET WINAPI WinHttpWebSocketCompleteUpgrade( HINTERNET hrequest, DWORD_PTR
      InitializeSRWLock( &socket->send_lock );
      init_queue( &socket->send_q );
      init_queue( &socket->recv_q );
