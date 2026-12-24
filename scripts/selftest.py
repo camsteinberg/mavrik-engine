@@ -48,8 +48,9 @@ USER_C = "int mavrik_selftest_value(void);\nint mavrik_selftest_user(void) { ret
 # without it the dockname rows that need it are not run. Up to revision 6 this was revision 4's ntdll.so
 # (00a4da2f...), but patches 0018 to 0032 change ntdll's Unix side, and a revision 7 prefix boot with
 # revision 4's hangs. From revision 11 it is that revision's own, since 0037 changes ntdll's Unix side, and so do
-# 0051, 0053 and 0055 in revision 14, 0062 in revision 16 and leaving pipe2 out in revision 17.
-OLD_NTDLL_SHA256 = "8bf461f1e9e11dcb062bffe2278cf24d76d50a783332a9d9840ad191c79a884a"
+# 0051, 0053 and 0055 in revision 14, 0062 in revision 16, leaving pipe2 out in revision 17,
+# and 0071 and 0072 in revision 18.
+OLD_NTDLL_SHA256 = "6c216d5be23c79205749ec71776c381e6227f6223a8e4ffd591dd382f840d685"
 # Engine revision 11's own ntdll.so, from the published 11.0-cx26.3.0-r11: it has neither patch 0037 version 3's
 # Game Mode switch (MAVRIK_GAME_MODE) nor patch 0007's link name for a first program with no title (revision 12).
 # Revision 12 changes only ntdll.so and the loader in Wine's tree, and revision 13 changes winecoreaudio, win32u and
@@ -70,18 +71,21 @@ def clone(src, dest):
     subprocess.run(["cp", "-c", "-R", src, dest], check=True)
 
 
-def case(results, gate, bad_input, problems, expect):
+def case(results, gate, bad_input, problems, expect, every=()):
     """The gate must fail on the bad input, and only for the reason the case names (expect, a regex
-    every problem must match)."""
+    every problem must match), and for each regex in every."""
     stop, why = G.syspolicyd_stop(START) if START else (False, "")
     if stop:
         raise SystemExit(f"selftest stopped at {gate} ({bad_input}): {why}")
     problems = [str(p) for p in problems]
     other = [p for p in problems if not re.search(expect, p)]
+    missing = [e for e in every if not any(re.search(e, p) for p in problems)]
     if not problems:
         verdict, why = "DID NOT FAIL", ["the gate passed a bad input"]
     elif other:
         verdict, why = "FAILED FOR ANOTHER REASON", [f"not about /{expect}/: {p}" for p in other[:5]]
+    elif missing:
+        verdict, why = "DID NOT FAIL EVERYWHERE", [f"no problem about /{e}/" for e in missing]
     else:
         verdict, why = "failed as it must", []
     results.append({"gate": gate, "result": "PASS" if not why else "FAIL", "detail": f"{bad_input}: {verdict}",
@@ -117,6 +121,40 @@ def launcher_rows(results, engine, ctx):
     case(results, "prependskip", other,
          G.prependskip_check(engine, ctx, cases=lambda tag: [(other, "gate-other.exe", [f"gate-skip-{tag}.exe"], "engine")])[0],
          "^" + re.escape(other) + r": d3d11\.dll is standin \(it exports d2dprobe_standin\), engine wanted")
+
+
+def cpu_rows(results, engine, ctx, tmp):
+    """The rows of the cpu gate. Each check a row names must fail by itself."""
+    if not G.translated():
+        skipped(results, "cpu", "the switch left out, the switch on, and an ntdll.so that does not know Rosetta",
+                "this Mac has an Intel processor")
+        return
+
+    def row(bad_input, bad_engine, mode, env, checks, lines):
+        every = [rf"cpuprobe64\.exe: {c} failed" for c in checks] + lines
+        case(results, "cpu", bad_input, G.cpu_check(bad_engine, ctx, mode, env)[0], "|".join(every), every)
+
+    row("MAVRIK_X86_CPU left out where it is wanted", engine, "x86", {},
+        ["leaf7", "clwb", "rdpid", "leaf7-grandchild", "break-self", "break-fault", "break-flags", "break-border",
+         "break-pass", "break-read", "break-protect", "break-exit", "break-kill", "watch"],
+        ['no output line says "processor flags on for"', 'no output line says "its page is guarded"'])
+    row("MAVRIK_X86_CPU on where it is not wanted", engine, "plain", G.CPU_SWITCH,
+        ["leaf7", "clwb", "rdpid", "break-off", "watch"],
+        ["processor flags on for", 'no output line says "ignored without'])
+    # An ntdll.so that asks for a sysctl macOS does not have, so it takes the process for one on an Intel processor
+    # and patches 0071 and 0072 do nothing; no-exec stays on by its own variable (patch 0023), as under Rosetta.
+    bad = os.path.join(tmp, "no-rosetta-engine")
+    clone(engine, bad)
+    ntdll = os.path.join(bad, "lib", "wine", "x86_64-unix", "ntdll.so")
+    data = open(ntdll, "rb").read()
+    if data.count(b"sysctl.proc_translated\0") != 1:
+        raise SystemExit("selftest setup: ntdll.so does not name sysctl.proc_translated once")
+    os.remove(ntdll)
+    open(ntdll, "wb").write(data.replace(b"sysctl.proc_translated\0", b"sysctl.proc_xranslated\0"))
+    os.chmod(ntdll, 0o755)
+    subprocess.run(["codesign", "-f", "-s", "-", ntdll], check=True, capture_output=True)
+    row("an engine clone whose ntdll.so does not know Rosetta", bad, "plain", {"WINE_DISABLE_NX_COMPAT": "1"},
+        ["bad-address", "rewritten-cpuid", "rewritten-cpuid2"], ['no output line says "ignored without'])
 
 
 # A stand-in that splits its command line into arguments and joins them again, quoting the ones with a space, as a
@@ -742,6 +780,7 @@ def run(engine, work):
 
     launcher_rows(results, engine, ctx)
     epicstandin_rows(results, engine, ctx, tmp)
+    cpu_rows(results, engine, ctx, tmp)
 
     # The engine clones Wine ran from go only now: macOS's syspolicyd checks each new program while it
     # runs, and crashes when the file is gone before it gets to it (it crashed on such files from

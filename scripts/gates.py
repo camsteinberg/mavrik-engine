@@ -2289,13 +2289,49 @@ def gate_epicstandin(engine, ctx):
     return not problems, f"{EPIC_STANDIN}: " + "; ".join(seen), problems
 
 
+# ---------------------------------------------------------------- the processor under Rosetta
+
+CPU_SWITCH = {"MAVRIK_X86_CPU": "1"}
+# Mode of tools/cpuprobe.c: (its environment, texts the log must not hold, texts it must hold).
+CPU_RUNS = {
+    "contexts": ({}, ["processor flags", "execution breakpoint"], []),
+    "plain": ({}, ["processor flags"], ["ignored without MAVRIK_X86_CPU=1"]),
+    "x86": (CPU_SWITCH, [], ["processor flags on for", "its page is guarded"]),
+}
+
+
+def cpu_check(engine, ctx, mode, env=None):
+    """One mode of tools/cpuprobe.c in a prefix of its own, with the display driver off. env replaces the mode's own."""
+    own, forbid, require = CPU_RUNS[mode]
+    probe = compile_pe_tool(ctx["work"], "cpuprobe", "64", [])
+    problems, seen, _ = probe_check(engine, [(probe, [mode])], extra_env=own if env is None else env, forbid=forbid,
+                                    require=require)
+    return [f"{mode}: {p}" for p in problems], seen
+
+
+def translated():
+    """True where x86_64 programs run under Rosetta."""
+    return subprocess.run(["sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True).stdout.strip() == "1"
+
+
+def gate_cpu(engine, ctx):
+    """Patches 0071 and 0072: without MAVRIK_X86_CPU a program finds the processor flags and breakpoints as Rosetta has
+    them, and with it they work; faults and a CPUID decrypted in place are right both ways."""
+    if not translated():
+        return None, "SKIP: this Mac has an Intel processor, so nothing runs under Rosetta", []
+    runs = [cpu_check(engine, ctx, mode) for mode in CPU_RUNS]
+    problems = [p for found, _ in runs for p in found]
+    return not problems, "; ".join(s for _, seen in runs for s in seen), problems
+
+
 GATES = [("relocatable", gate_relocatable), ("weakimports", gate_weakimports), ("dlopen", gate_dlopen),
          ("pe32", gate_pe32), ("winemac", gate_winemac), ("addons", gate_addons), ("wine", gate_wine),
          ("fonts", gate_fonts), ("media", gate_media), ("licences", gate_licences), ("nogpl", gate_nogpl),
          ("identity", gate_identity), ("buildpaths", gate_buildpaths), ("dxmt", gate_dxmt), ("d3d11", gate_d3d11),
          ("d2d", gate_d2d), ("playback", gate_playback), ("steamredirect", gate_steamredirect),
          ("dockname", gate_dockname), ("controllers", gate_controllers), ("gamemode", gate_gamemode),
-         ("cmdline", gate_cmdline), ("prependskip", gate_prependskip), ("epicstandin", gate_epicstandin)]
+         ("cmdline", gate_cmdline), ("prependskip", gate_prependskip), ("epicstandin", gate_epicstandin),
+         ("cpu", gate_cpu)]
 
 
 # ---------------------------------------------------------------- running
