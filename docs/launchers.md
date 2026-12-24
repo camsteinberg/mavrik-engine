@@ -29,6 +29,7 @@ Set these for the first Wine process in a prefix. Its child processes inherit th
 | `WINEDLLPATH_PREPEND` | Directories searched before the built-in DLLs |
 | `MAVRIK_PREPEND_SKIP` | Programs that ignore `WINEDLLPATH_PREPEND`, separated by `;`. Entries are file names or the end of a Windows path |
 | `MAVRIK_GAME_MODE=0` | Turns off Game Mode |
+| `MAVRIK_X86_CPU=1` | Under Rosetta, shows a program the processor flags for CLFLUSHOPT, CLWB and RDPID, and makes the breakpoints a thread sets on itself (Dr0 to Dr3) work. Some copy protection needs them. Leave it off for other programs: code on the same page as a breakpoint runs very slowly. The log says whether the flags are on, and names a program that sets such a breakpoint while this is off |
 | `MAVRIK_PAD_HIDRAW=1` | Uses raw HID for PlayStation controllers |
 | `MAVRIK_PAD_SYSTEM_GESTURES=1` | Leaves the Home and Share buttons to macOS |
 | `GST_REGISTRY_1_0` | GStreamer plugin cache. Set it to a file of your own to avoid sharing the user's |

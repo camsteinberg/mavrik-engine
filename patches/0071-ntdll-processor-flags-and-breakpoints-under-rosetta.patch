@@ -1,0 +1,987 @@
+From: Hrava
+Date: Thu, 24 Dec 2026 01:00:00 -0600
+Subject: ntdll: Answer as an x86 processor does where Rosetta differs.
+
+Copy protection checks the processor and loops or exits on Rosetta's answers.
+A fault through a non-canonical address is reported as Windows reports it.
+With MAVRIK_X86_CPU=1, CPUID leaf 7 also shows CLFLUSHOPT, CLWB and RDPID, the
+last two emulated, and the execution breakpoints a thread sets on itself (Dr0
+to Dr3) stop it. Without it, the first such breakpoint is only named in the log.
+
+A thread can miss its breakpoint while another one runs through the same page.
+Data breakpoints, and those set on another thread, do nothing, as before.
+
+(based on 0017-ntdll-rosetta-cpu-fidelity.patch in MathiasKowoll/MacGameFix,
+LGPL-2.1-or-later; breakpoints reworked for Mavrik Engine)
+---
+
+diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
+index acd83f0..9a617e5 100644
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -63,6 +63,7 @@
+ #endif
+ #ifdef __APPLE__
+ # include <mach/mach.h>
++# include <mach/mach_vm.h>
+ #endif
+ 
+ #include "ntstatus.h"
+@@ -85,6 +86,10 @@ WINE_DECLARE_DEBUG_CHANNEL(seh);
+ #include <sys/sysctl.h>
+ static BOOL is_rosetta2;
+ 
++/* MAVRIK_X86_CPU=1, see init_x86_cpu() */
++static BOOL x86_cpu;
++static BOOL x86_cpu_flags;  /* CPUID shows the processor flags too */
++
+ /* CW Hack 23427 */
+ static BOOL sequoia_or_later = FALSE;
+ #endif
+@@ -510,6 +515,12 @@ struct amd64_thread_data
+     DWORD                 mxcsr;         /* 033c Unix-side mxcsr register */
+     DWORD_PTR             host_qos;      /* 0340 macOS: the pthread QoS slot value, %gs:0x20, while PE code owns that slot */
+     DWORD_PTR             host_slot13;   /* 0348 macOS: the pthread TSD slot 13 (libc gmtime key), %gs:0x68, while PE code owns it as LastErrorValue */
++    DWORD_PTR             resume_rip;    /* 0350 macOS: address to run from past a breakpoint there */
++    DWORD_PTR             step_rip;      /* 0358 macOS: instruction being stepped in a breakpoint's page */
++    DWORD                 step_flags;    /* 0360 macOS: STEP_* flags */
++    DWORD                 guarded;       /* 0364 macOS: bit mask of dr0-3 whose page is guarded */
++    DWORD                 retry_fault;   /* 0368 macOS: low half of the address, xor rip, of the last fault left to come again */
++    DWORD                 retries;       /* 036c macOS: how often in a row it was */
+ };
+ 
+ C_ASSERT( sizeof(struct amd64_thread_data) <= sizeof(((struct ntdll_thread_data *)0)->cpu_data) );
+@@ -958,6 +969,228 @@ static inline void leave_handler( ucontext_t *sigcontext )
+ }
+ 
+ 
++#ifdef __APPLE__
++
++/* Execution breakpoints under Rosetta, which gives a thread no debug registers, with MAVRIK_X86_CPU=1.
++ *
++ * While a thread has a breakpoint enabled in Dr0-3 and Dr7, the page it is on is kept from running. A thread
++ * that enters the page faults, and is then single-stepped, with the page allowed to run, until it reaches a
++ * breakpoint of its own, which is reported before the instruction runs, or leaves the page, which is then
++ * kept from running again. The program's code is never changed, since copy protection also checksums it.
++ *
++ * All of this takes the virtual memory lock, so SIGQUIT is blocked meanwhile: a thread that another one ends
++ * must not take the lock with it.
++ */
++
++/* amd64_thread_data()->step_flags */
++#define STEP_ACTIVE      0x01  /* single-stepping through a breakpoint's page */
++#define STEP_USER_TRAP   0x02  /* the program has set the trap flag itself */
++#define STEP_PUSHF       0x04  /* the instruction being stepped pushes the flags */
++#define STEP_IRET        0x08  /* the instruction being stepped sets the flags */
++
++#define TRAP_FLAG    0x100
++#define RESUME_FLAG  0x10000
++
++/* how often in a row handle_breakpoint_fault() leaves the same fault to come again: once is usual, and more only when
++ * another signal comes in between; 16 take less than a millisecond */
++#define MAX_RETRIES  16
++
++/* the server has no debug registers for a translated thread: the current thread's own, into a CONTEXT or I386_CONTEXT */
++#define GET_DEBUG_REGISTERS( context ) \
++    ((context)->Dr0 = amd64_thread_data()->dr0, (context)->Dr1 = amd64_thread_data()->dr1, \
++     (context)->Dr2 = amd64_thread_data()->dr2, (context)->Dr3 = amd64_thread_data()->dr3, \
++     (context)->Dr6 = amd64_thread_data()->dr6, (context)->Dr7 = amd64_thread_data()->dr7)
++
++static void block_quit( sigset_t *old )
++{
++    sigset_t set;
++
++    sigemptyset( &set );
++    sigaddset( &set, SIGQUIT );
++    pthread_sigmask( SIG_BLOCK, &set, old );
++}
++
++static inline BOOL is_exec_breakpoint( DWORD_PTR dr7, unsigned int i )
++{
++    return (dr7 & (3 << (i * 2))) && !((dr7 >> (16 + i * 4)) & 0xf);
++}
++
++/* index of the current thread's enabled execution breakpoint at an address, or 4 */
++static unsigned int find_breakpoint( ULONG_PTR addr )
++{
++    struct amd64_thread_data *data = amd64_thread_data();
++    const DWORD_PTR dr[4] = { data->dr0, data->dr1, data->dr2, data->dr3 };
++    unsigned int i;
++
++    for (i = 0; i < 4; i++) if (dr[i] == addr && is_exec_breakpoint( data->dr7, i )) break;
++    return i;
++}
++
++/* the current thread's debug registers change to these: guard the pages of its execution breakpoints */
++static void update_breakpoints( DWORD_PTR dr0, DWORD_PTR dr1, DWORD_PTR dr2, DWORD_PTR dr3, DWORD_PTR dr7 )
++{
++    static LONG logged;
++    struct amd64_thread_data *data = amd64_thread_data();
++    const DWORD_PTR old[4] = { data->dr0, data->dr1, data->dr2, data->dr3 }, new[4] = { dr0, dr1, dr2, dr3 };
++    unsigned int i, guarded = 0;
++    sigset_t sigset;
++
++    if (!is_rosetta2) return;
++    for (i = 0; i < 4; i++)
++    {
++        if (!new[i] || !is_exec_breakpoint( dr7, i )) continue;
++        guarded |= 1 << i;
++        if (!InterlockedExchange( &logged, 1 ))
++            ERR_(seh)( "%s set an execution breakpoint on its own thread, at %p: %s\n", debugstr_w( main_wargv[0] ),
++                       (void *)new[i], x86_cpu ? "its page is guarded" : "ignored without MAVRIK_X86_CPU=1" );
++    }
++    if (!x86_cpu || !(guarded | data->guarded)) return;
++
++    block_quit( &sigset );
++    for (i = 0; i < 4; i++)
++        if ((guarded & (1 << i)) && !virtual_guard_page( (void *)new[i], TRUE )) guarded &= ~(1 << i);
++    for (i = 0; i < 4; i++) if (data->guarded & (1 << i)) virtual_guard_page( (void *)old[i], FALSE );
++    data->guarded = guarded;
++    data->dr0 = dr0;
++    data->dr1 = dr1;
++    data->dr2 = dr2;
++    data->dr3 = dr3;
++    pthread_sigmask( SIG_SETMASK, &sigset, NULL );
++}
++
++/* the current thread is about to run from rip: with the resume flag it runs past a breakpoint there once, and
++ * so does a thread that comes back to a breakpoint that was just reported, which would never end otherwise */
++static void set_resume_address( ULONG_PTR rip, DWORD eflags )
++{
++    struct amd64_thread_data *data = amd64_thread_data();
++
++    if (!x86_cpu) return;
++    if (data->resume_rip != rip && !(eflags & RESUME_FLAG)) data->resume_rip = 0;
++    else data->resume_rip = find_breakpoint( rip ) < 4 ? rip : 0;
++}
++
++/* the first byte of the instruction at rip after its operand size and REX prefixes, 0 if it can't be read */
++static BYTE read_opcode( const ucontext_t *sigcontext, unsigned int *pos, unsigned int *size )
++{
++    BOOL is_64bit = CS_sig(sigcontext) == cs64_sel;
++    BYTE instr[4];
++    unsigned int len = virtual_uninterrupted_read_memory( (void *)RIP_sig(sigcontext), instr, sizeof(instr) );
++
++    *size = is_64bit ? 8 : 4;
++    for (*pos = 0; *pos < len; ++*pos)
++    {
++        if (instr[*pos] == 0x66) *size = 2;
++        else if (!is_64bit || (instr[*pos] & 0xf0) != 0x40) return instr[*pos];
++    }
++    return 0;
++}
++
++/* carry out a POPF, which must not be single-stepped: Rosetta aborts the process when a signal arrives while one
++ * changes the trap flag */
++static BOOL emulate_popf( ucontext_t *sigcontext )
++{
++    static const DWORD mask = 0x244dd5;  /* the flags a program can change: ID, AC, NT, OF, DF, TF, SF, ZF, AF, PF, CF */
++    unsigned int pos, size;
++    ULONG64 flags = 0;
++
++    if (amd64_thread_data()->step_flags & STEP_USER_TRAP) return FALSE;  /* its trap is due after this one */
++    if (read_opcode( sigcontext, &pos, &size ) != 0x9d) return FALSE;
++    if (virtual_uninterrupted_read_memory( (void *)RSP_sig(sigcontext), &flags, size ) != size) return FALSE;
++
++    if (size == 2) flags |= EFL_sig(sigcontext) & 0xffff0000;
++    if (flags & TRAP_FLAG) amd64_thread_data()->step_flags |= STEP_USER_TRAP;
++    EFL_sig(sigcontext) = (EFL_sig(sigcontext) & ~(mask | RESUME_FLAG)) | (flags & mask & ~TRAP_FLAG);
++    RSP_sig(sigcontext) += size;
++    RIP_sig(sigcontext) += pos + 1;
++    return TRUE;
++}
++
++/* the stepped instruction has run: keep the trap flag apart from what the program does with its flags */
++static void finish_step( const ucontext_t *sigcontext )
++{
++    struct amd64_thread_data *data = amd64_thread_data();
++    void *ptr = (char *)RSP_sig(sigcontext) + 1;
++    BYTE flags;
++
++    if ((data->step_flags & (STEP_PUSHF | STEP_USER_TRAP)) == STEP_PUSHF &&  /* the program must not find it */
++        virtual_uninterrupted_read_memory( ptr, &flags, sizeof(flags) ) == sizeof(flags))
++    {
++        flags &= ~(TRAP_FLAG >> 8);
++        virtual_uninterrupted_write_memory( ptr, &flags, sizeof(flags) );
++    }
++    if ((data->step_flags & STEP_IRET) && (EFL_sig(sigcontext) & TRAP_FLAG)) data->step_flags |= STEP_USER_TRAP;
++}
++
++/* end single-stepping: the trap flag goes back to what the program has, and the pages are kept from running again */
++static void stop_stepping( ucontext_t *sigcontext )
++{
++    struct amd64_thread_data *data = amd64_thread_data();
++    sigset_t sigset;
++
++    if (!(data->step_flags & STEP_ACTIVE)) return;
++    if (sigcontext && !(data->step_flags & STEP_USER_TRAP)) EFL_sig(sigcontext) &= ~TRAP_FLAG;
++    block_quit( &sigset );
++    data->step_flags = 0;
++    virtual_close_guarded_pages();
++    pthread_sigmask( SIG_SETMASK, &sigset, NULL );
++}
++
++/* step the instruction at rip, or stop stepping outside a breakpoint's page, unless the instruction ends in one that
++ * was opened for it; returns the index of the current thread's breakpoint that is reached, or 4 */
++static unsigned int continue_stepping( ucontext_t *sigcontext, BOOL opened )
++{
++    struct amd64_thread_data *data = amd64_thread_data();
++    unsigned int own, pos, size;
++    BYTE opcode;
++
++    do
++    {
++        /* a breakpoint isn't reported between two rounds of the same string instruction */
++        if (data->step_rip != RIP_sig(sigcontext) && (own = find_breakpoint( RIP_sig(sigcontext) )) < 4) return own;
++        if (!virtual_is_guarded_page( (void *)RIP_sig(sigcontext), FALSE ) && !opened)
++        {
++            stop_stepping( sigcontext );
++            return 4;
++        }
++        opened = FALSE;
++    } while (emulate_popf( sigcontext ));
++
++    opcode = read_opcode( sigcontext, &pos, &size );
++    data->step_rip = RIP_sig(sigcontext);
++    data->step_flags &= ~(STEP_PUSHF | STEP_IRET);
++    if (opcode == 0x9c) data->step_flags |= STEP_PUSHF;
++    if (opcode == 0xcf) data->step_flags |= STEP_IRET;
++    EFL_sig(sigcontext) |= TRAP_FLAG;
++    return 4;
++}
++
++/* end single-stepping for a signal that came between two instructions; the step's own trap may still be due */
++static void interrupt_stepping( ucontext_t *sigcontext )
++{
++    struct amd64_thread_data *data = amd64_thread_data();
++    sigset_t sigset;
++
++    if (!(data->step_flags & STEP_ACTIVE)) return;
++    block_quit( &sigset );
++    if (data->step_rip == RIP_sig(sigcontext)) data->resume_rip = data->step_rip;  /* not run yet */
++    else finish_step( sigcontext );
++    stop_stepping( sigcontext );
++    pthread_sigmask( SIG_SETMASK, &sigset, NULL );
++}
++
++/***********************************************************************
++ *           signal_exit_thread
++ */
++void signal_exit_thread(void)
++{
++    update_breakpoints( 0, 0, 0, 0, 0 );
++    amd64_thread_data()->dr7 = 0;
++    stop_stepping( NULL );
++}
++
++#endif  /* __APPLE__ */
++
++
+ /***********************************************************************
+  *           save_context
+  *
+@@ -998,6 +1231,9 @@ static void save_context( struct xcontext *xcontext, const ucontext_t *sigcontex
+     context->Dr3    = amd64_thread_data()->dr3;
+     context->Dr6    = amd64_thread_data()->dr6;
+     context->Dr7    = amd64_thread_data()->dr7;
++#ifdef __APPLE__
++    if (x86_cpu && (context->Dr7 & 0xff)) context->Dr7 |= 0x400;  /* reads as set on a CPU */
++#endif
+     if (FPU_sig(sigcontext))
+     {
+         XSAVE_AREA_HEADER *xs;
+@@ -1064,10 +1300,17 @@ static void fixup_frame_fpu_state( struct syscall_frame *frame, const ucontext_t
+  *
+  * Build a sigcontext from the register values.
+  */
+-static void restore_context( const struct xcontext *xcontext, ucontext_t *sigcontext )
++static void restore_context( struct xcontext *xcontext, ucontext_t *sigcontext )
+ {
+     const CONTEXT *context = &xcontext->c;
+ 
++#ifdef __APPLE__
++    if (x86_cpu)  /* the server only has zeros for a translated thread's debug registers: keep the thread's own */
++    {
++        GET_DEBUG_REGISTERS( &xcontext->c );
++        if (context->Rip != RIP_sig(sigcontext)) set_resume_address( context->Rip, context->EFlags );
++    }
++#endif
+     amd64_thread_data()->dr0 = context->Dr0;
+     amd64_thread_data()->dr1 = context->Dr1;
+     amd64_thread_data()->dr2 = context->Dr2;
+@@ -1160,6 +1403,9 @@ NTSTATUS WINAPI NtSetContextThread( HANDLE handle, const CONTEXT *context )
+         if (ret || !self) return ret;
+         if (flags & CONTEXT_DEBUG_REGISTERS)
+         {
++#ifdef __APPLE__
++            update_breakpoints( context->Dr0, context->Dr1, context->Dr2, context->Dr3, context->Dr7 );
++#endif
+             amd64_thread_data()->dr0 = context->Dr0;
+             amd64_thread_data()->dr1 = context->Dr1;
+             amd64_thread_data()->dr2 = context->Dr2;
+@@ -1169,6 +1415,10 @@ NTSTATUS WINAPI NtSetContextThread( HANDLE handle, const CONTEXT *context )
+         }
+     }
+ 
++#ifdef __APPLE__
++    if (flags & CONTEXT_CONTROL) set_resume_address( context->Rip, context->EFlags );
++#endif
++
+     if (flags & CONTEXT_INTEGER)
+     {
+         frame->rax = context->Rax;
+@@ -1338,6 +1588,9 @@ NTSTATUS WINAPI NtGetContextThread( HANDLE handle, CONTEXT *context )
+             frame->restore_flags |= CONTEXT_XSTATE;
+         }
+     }
++#ifdef __APPLE__
++    if (x86_cpu && (needed_flags & CONTEXT_DEBUG_REGISTERS)) GET_DEBUG_REGISTERS( context );
++#endif
+     /* update the cached version of the debug registers */
+     if (needed_flags & CONTEXT_DEBUG_REGISTERS)
+     {
+@@ -1389,6 +1642,9 @@ NTSTATUS set_thread_wow64_context( HANDLE handle, const void *ctx, ULONG size )
+         if (ret || !self) return ret;
+         if (flags & CONTEXT_I386_DEBUG_REGISTERS)
+         {
++#ifdef __APPLE__
++            update_breakpoints( context->Dr0, context->Dr1, context->Dr2, context->Dr3, context->Dr7 );
++#endif
+             amd64_thread_data()->dr0 = context->Dr0;
+             amd64_thread_data()->dr1 = context->Dr1;
+             amd64_thread_data()->dr2 = context->Dr2;
+@@ -1399,6 +1655,10 @@ NTSTATUS set_thread_wow64_context( HANDLE handle, const void *ctx, ULONG size )
+         if (!(flags & ~CONTEXT_I386_DEBUG_REGISTERS)) return ret;
+     }
+ 
++#ifdef __APPLE__
++    if (flags & CONTEXT_I386_CONTROL) set_resume_address( context->Eip, context->EFlags );
++#endif
++
+     if (!(wow_frame = get_cpu_area( IMAGE_FILE_MACHINE_I386 ))) return STATUS_INVALID_PARAMETER;
+ 
+     if (flags & CONTEXT_I386_INTEGER)
+@@ -1485,6 +1745,9 @@ NTSTATUS get_thread_wow64_context( HANDLE handle, void *ctx, ULONG size )
+     {
+         NTSTATUS ret = get_thread_context( handle, context, &self, IMAGE_FILE_MACHINE_I386 );
+         if (ret || !self) return ret;
++#ifdef __APPLE__
++        if (x86_cpu && (needed_flags & CONTEXT_I386_DEBUG_REGISTERS)) GET_DEBUG_REGISTERS( context );
++#endif
+         /* update the cached version of the debug registers */
+         if (needed_flags & CONTEXT_I386_DEBUG_REGISTERS)
+         {
+@@ -1589,12 +1852,22 @@ static void setup_raise_exception( ucontext_t *sigcontext, EXCEPTION_RECORD *rec
+     XSAVE_AREA_HEADER *src_xs;
+     void *callback;
+ 
++#ifdef __APPLE__
++    if (amd64_thread_data()->step_flags & STEP_ACTIVE)
++    {
++        stop_stepping( sigcontext );
++        if (!(EFL_sig(sigcontext) & TRAP_FLAG)) context->EFlags &= ~TRAP_FLAG;
++    }
++#endif
+     if (rec->ExceptionCode == EXCEPTION_SINGLE_STEP)
+     {
+         /* when single stepping can't tell whether this is a hw bp or a
+          * single step interrupt. try to avoid as much overhead as possible
+          * and only do a server call if there is any hw bp enabled. */
+ 
++#ifdef __APPLE__
++        if (!x86_cpu)  /* the context has the registers already */
++#endif
+         if (!(context->EFlags & 0x100) || (context->Dr7 & 0xff))
+         {
+             /* (possible) hardware breakpoint, fetch the debug registers */
+@@ -2048,6 +2321,67 @@ static inline BOOL emulate_xgetbv( ucontext_t *sigcontext, CONTEXT *context )
+     TRACE_(seh)( "emulated an XGETBV instruction\n" );
+     return TRUE;
+ }
++
++/***********************************************************************
++ *           emulate_clwb
++ *
++ * Rosetta has no CLWB (66 0F AE /6 with a memory operand). It only asks the CPU to write a cache line
++ * back and changes no register, flag or memory, so stepping over it is a complete emulation.
++ */
++static inline BOOL emulate_clwb( ucontext_t *sigcontext, CONTEXT *context )
++{
++    BYTE instr[12] = { 0 };
++    unsigned int len, pos = 1, mod, rm;
++
++    if (!x86_cpu_flags) return FALSE;  /* a program must not see CLWB work while leaf 7 denies it */
++    len = virtual_uninterrupted_read_memory( (BYTE *)context->Rip, instr, sizeof(instr) );
++    if (instr[0] != 0x66) return FALSE;
++    if ((instr[pos] & 0xf0) == 0x40) pos++;                    /* REX */
++    if (instr[pos] != 0x0f || instr[pos + 1] != 0xae) return FALSE;
++    mod = instr[pos + 2] >> 6;
++    rm = instr[pos + 2] & 7;
++    if (mod == 3 || ((instr[pos + 2] >> 3) & 7) != 6) return FALSE;
++    pos += 3;
++    if (rm == 4) rm = instr[pos++] & 7;                        /* SIB */
++    if (mod == 1) pos += 1;
++    else if (mod == 2 || rm == 5) pos += 4;                    /* disp32, also with no base or relative to rip */
++    if (pos > len) return FALSE;
++
++    RIP_sig(sigcontext) += pos;
++    TRACE_(seh)( "emulated a CLWB instruction\n" );
++    return TRUE;
++}
++
++/***********************************************************************
++ *           emulate_rdpid
++ *
++ * Rosetta has no RDPID, and its RDTSCP returns a constant (0xaaaaaaab) where a CPU returns the processor
++ * number the OS keeps in TSC_AUX. Programs that find RDPID missing fall back to RDTSCP and use the result
++ * as a processor index; copy protection walks off the end of a per-processor table that way.
++ */
++static inline BOOL emulate_rdpid( ucontext_t *sigcontext, CONTEXT *context )
++{
++    __uint64_t *const regs[16] =
++    {
++        &RAX_sig(sigcontext), &RCX_sig(sigcontext), &RDX_sig(sigcontext), &RBX_sig(sigcontext),
++        &RSP_sig(sigcontext), &RBP_sig(sigcontext), &RSI_sig(sigcontext), &RDI_sig(sigcontext),
++        &R8_sig(sigcontext),  &R9_sig(sigcontext),  &R10_sig(sigcontext), &R11_sig(sigcontext),
++        &R12_sig(sigcontext), &R13_sig(sigcontext), &R14_sig(sigcontext), &R15_sig(sigcontext)
++    };
++    BYTE instr[5] = { 0 }, rex = 0;
++    unsigned int pos = 1;
++
++    if (!x86_cpu_flags) return FALSE;
++    virtual_uninterrupted_read_memory( (BYTE *)context->Rip, instr, sizeof(instr) );
++    if (instr[0] != 0xf3) return FALSE;
++    if ((instr[pos] & 0xf0) == 0x40) rex = instr[pos++];
++    if (instr[pos] != 0x0f || instr[pos + 1] != 0xc7 || (instr[pos + 2] & 0xf8) != 0xf8) return FALSE;
++
++    *regs[(instr[pos + 2] & 7) | ((rex & 1) << 3)] = NtGetCurrentProcessorNumber();
++    RIP_sig(sigcontext) += pos + 3;
++    TRACE_(seh)( "emulated an RDPID instruction\n" );
++    return TRUE;
++}
+ #endif
+ 
+ /***********************************************************************
+@@ -2532,6 +2866,128 @@ static BOOL foreign_thread_fault( int sig, BOOL retried )
+ #endif
+ 
+ 
++#ifdef __APPLE__
++/***********************************************************************
++ *           raise_breakpoint
++ *
++ * Report the current thread's own breakpoint, before the instruction at it runs.
++ */
++static void raise_breakpoint( unsigned int index, ucontext_t *sigcontext, EXCEPTION_RECORD *rec,
++                              struct xcontext *xcontext )
++{
++    TRACE_(seh)( "execution breakpoint %u at %p\n", index, (void *)RIP_sig(sigcontext) );
++    stop_stepping( sigcontext );
++    amd64_thread_data()->dr6 = 0xffff0ff0 | (1 << index);  /* the reserved bits read as set */
++    amd64_thread_data()->resume_rip = RIP_sig(sigcontext);
++    save_context( xcontext, sigcontext );
++    rec->ExceptionCode    = EXCEPTION_SINGLE_STEP;
++    rec->ExceptionAddress = (void *)RIP_sig(sigcontext);
++    rec->NumberParameters = 0;
++    setup_raise_exception( sigcontext, rec, xcontext );
++}
++
++
++/***********************************************************************
++ *           handle_breakpoint_fault
++ *
++ * Check for a fault on entering a breakpoint's page, or at a breakpoint whose page can't run anyway.
++ */
++static BOOL handle_breakpoint_fault( ucontext_t *sigcontext, siginfo_t *siginfo, EXCEPTION_RECORD *rec,
++                                     struct xcontext *xcontext )
++{
++    static LONG logged;
++    struct amd64_thread_data *data = amd64_thread_data();
++    ULONG_PTR rip = RIP_sig(sigcontext);
++    BOOL opened = FALSE, is_exec = TRAP_sig(sigcontext) == TRAP_x86_PAGEFLT && (ERROR_sig(sigcontext) & 0x10);
++    /* an instruction can start on the page before the breakpoint's; further away, Rosetta is returning from a
++     * signal and the registers are those of the return: the fault comes again with the thread's own */
++    BOOL returning = is_exec && (ULONG_PTR)siginfo->si_addr - rip > 15;
++    unsigned int own = find_breakpoint( rip );
++    sigset_t sigset;
++
++    if (!returning) data->retries = 0;
++    if (own < 4 && data->resume_rip != rip && !((data->step_flags & STEP_ACTIVE) && data->step_rip == rip))
++    {
++        raise_breakpoint( own, sigcontext, rec, xcontext );
++        return TRUE;
++    }
++    if (is_exec)
++    {
++        block_quit( &sigset );
++        if ((opened = virtual_is_guarded_page( siginfo->si_addr, !returning )) && !returning)
++        {
++            if (!(data->step_flags & STEP_ACTIVE))
++            {
++                data->step_flags |= STEP_ACTIVE;
++                if (EFL_sig(sigcontext) & TRAP_FLAG) data->step_flags |= STEP_USER_TRAP;
++            }
++            data->resume_rip = 0;
++            data->step_rip = rip;
++            own = continue_stepping( sigcontext, TRUE );
++        }
++        pthread_sigmask( SIG_SETMASK, &sigset, NULL );
++    }
++    if (!opened)
++    {
++        /* the instruction's own fault: once that is dealt with, the breakpoint isn't reported a second time */
++        if (own < 4) xcontext->c.EFlags |= RESUME_FLAG;
++        return FALSE;
++    }
++    if (returning)
++    {
++        DWORD fault = (ULONG_PTR)siginfo->si_addr ^ rip;
++
++        if (data->retry_fault != fault) data->retries = 0;
++        data->retry_fault = fault;
++        if (++data->retries > MAX_RETRIES)
++        {
++            if (!InterlockedExchange( &logged, 1 ))
++                ERR_(seh)( "running %p faulted %u times in a row with rip %p: reported as an access violation\n",
++                           siginfo->si_addr, data->retries, (void *)rip );
++            /* virtual_handle_fault() would let it come again too, since the page's own protection lets it run */
++            data->retries = 0;
++            rec->ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
++            rec->NumberParameters = 2;
++            rec->ExceptionInformation[0] = EXCEPTION_EXECUTE_FAULT;
++            rec->ExceptionInformation[1] = (ULONG_PTR)siginfo->si_addr;
++            setup_raise_exception( sigcontext, rec, xcontext );
++            return TRUE;
++        }
++    }
++    if (own < 4) raise_breakpoint( own, sigcontext, rec, xcontext );
++    else leave_handler( sigcontext );
++    return TRUE;
++}
++
++
++/***********************************************************************
++ *           handle_breakpoint_step
++ *
++ * Handle the trap after an instruction stepped in a breakpoint's page.
++ */
++static BOOL handle_breakpoint_step( ucontext_t *sigcontext, EXCEPTION_RECORD *rec, struct xcontext *xcontext )
++{
++    struct amd64_thread_data *data = amd64_thread_data();
++    BOOL user_trap = !!(data->step_flags & STEP_USER_TRAP);  /* the program's own single step */
++    unsigned int own = 4;
++    sigset_t sigset;
++
++    if (!(data->step_flags & STEP_ACTIVE)) return FALSE;
++
++    block_quit( &sigset );
++    finish_step( sigcontext );
++    /* the program's own trap, or another page */
++    if (user_trap || (data->step_rip ^ RIP_sig(sigcontext)) >> 12) stop_stepping( sigcontext );
++    else own = continue_stepping( sigcontext, FALSE );
++    pthread_sigmask( SIG_SETMASK, &sigset, NULL );
++    if (user_trap) return FALSE;
++    if (own < 4) raise_breakpoint( own, sigcontext, rec, xcontext );
++    else leave_handler( sigcontext );
++    return TRUE;
++}
++#endif
++
++
+ /**********************************************************************
+  *		segv_handler
+  *
+@@ -2550,6 +3006,10 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+     rec.ExceptionAddress = (void *)RIP_sig(ucontext);
+     save_context( &context, ucontext );
+ 
++#ifdef __APPLE__
++    if (x86_cpu && handle_breakpoint_fault( ucontext, siginfo, &rec, &context )) return;
++#endif
++
+     switch(TRAP_sig(ucontext))
+     {
+     case TRAP_x86_OFLOW:   /* Overflow exception */
+@@ -2561,9 +3021,11 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+     case TRAP_x86_PRIVINFLT:   /* Invalid opcode exception */
+ #ifdef __APPLE__
+         /* CW HACK 20186 */
+-        if (handle_cet_nop( ucontext, &context.c )) return;
++        if (handle_cet_nop( ucontext, &context.c )) goto emulated;
+         /* CW HACK 23427 */
+-        if (emulate_xgetbv( ucontext, &context.c )) return;
++        if (emulate_xgetbv( ucontext, &context.c )) goto emulated;
++        if (emulate_clwb( ucontext, &context.c )) goto emulated;
++        if (emulate_rdpid( ucontext, &context.c )) goto emulated;
+ #endif
+         rec.ExceptionCode = EXCEPTION_ILLEGAL_INSTRUCTION;
+         break;
+@@ -2585,6 +3047,21 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+         }
+         break;
+     case TRAP_x86_PAGEFLT:  /* Page fault */
++#ifdef __APPLE__
++        /* A CPU raises a general protection fault, not a page fault, for an access through a non-canonical
++         * address, and Windows reports it without a usable address (read, -1). Rosetta delivers a page fault
++         * with the real address. Copy protection uses such pointers on purpose and knows its own trap by the
++         * -1; given anything else its handler resumes the same instruction and the fault repeats forever. */
++        if (is_rosetta2 && ((LONG64)siginfo->si_addr >> 47) != 0 && ((LONG64)siginfo->si_addr >> 47) != -1)
++        {
++            TRACE_(seh)( "non-canonical address %p at %p\n", siginfo->si_addr, (void *)RIP_sig(ucontext) );
++            rec.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
++            rec.NumberParameters = 2;
++            rec.ExceptionInformation[0] = 0;
++            rec.ExceptionInformation[1] = 0xffffffffffffffff;
++            break;
++        }
++#endif
+         rec.NumberParameters = 2;
+         rec.ExceptionInformation[0] = (ERROR_sig(ucontext) >> 1) & 0x09;
+         rec.ExceptionInformation[1] = (ULONG_PTR)siginfo->si_addr;
+@@ -2629,6 +3106,12 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+     }
+     if (handle_syscall_fault( ucontext, &rec, &context.c )) return;
+     setup_raise_exception( ucontext, &rec, &context );
++    return;
++
++#ifdef __APPLE__
++emulated:  /* no trap comes for an instruction that didn't run */
++    if (!handle_breakpoint_step( ucontext, &rec, &context )) leave_handler( ucontext );
++#endif
+ }
+ 
+ 
+@@ -2647,6 +3130,22 @@ static void trap_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+     if (foreign_thread_fault( signal, FALSE )) return;
+ #endif
+ 
++#ifdef __APPLE__
++    if (x86_cpu && TRAP_sig(ucontext) == TRAP_x86_TRCTRAP)
++    {
++        if (is_inside_signal_stack( (void *)RSP_sig(ucontext) ))
++        {
++            /* Rosetta leaves the trap flag on when a signal interrupts a step: that handler ends the step itself */
++            EFL_sig(ucontext) &= ~TRAP_FLAG;
++            return;
++        }
++        if (handle_breakpoint_step( ucontext, &rec, &context ))
++        {
++            handle_syscall_trap( ucontext, siginfo );
++            return;
++        }
++    }
++#endif
+     if (handle_syscall_trap( ucontext, siginfo )) return;
+ 
+     rec.ExceptionAddress = (void *)RIP_sig(ucontext);
+@@ -2791,6 +3290,7 @@ static void usr1_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+     {
+         struct syscall_frame *frame = get_syscall_frame();
+         ULONG64 saved_compaction = 0;
++        ULONG_PTR resume_rip;
+         I386_CONTEXT *wow_context;
+         struct xcontext *context;
+ 
+@@ -2830,12 +3330,18 @@ static void usr1_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+ 
+             cpu->Flags |= WOW64_CPURESERVED_FLAG_RESET_STATE;
+         }
++        resume_rip = amd64_thread_data()->resume_rip;
+         NtSetContextThread( GetCurrentThread(), &context->c );
++        /* the suspended call may be the one that resumes the thread at a breakpoint */
++        if (resume_rip) amd64_thread_data()->resume_rip = resume_rip;
+     }
+     else
+     {
+         struct xcontext context;
+ 
++#ifdef __APPLE__
++        interrupt_stepping( ucontext );
++#endif
+         save_context( &context, ucontext );
+         context.c.ContextFlags |= CONTEXT_EXCEPTION_REPORTING;
+         if (is_wow64() && context.c.SegCs == cs64_sel) context.c.ContextFlags |= CONTEXT_EXCEPTION_ACTIVE;
+@@ -2869,6 +3375,7 @@ static void sigsys_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+ 
+     TRACE_(seh)("SIGSYS, rax %#llx, rip %#llx.\n", RAX_sig(ucontext), RIP_sig(ucontext));
+ 
++    stop_stepping( ucontext );
+     frame->rip = RIP_sig(ucontext) + 0xb;
+     frame->rcx = RIP_sig(ucontext);
+     frame->eflags = EFL_sig(ucontext);
+@@ -2907,6 +3414,88 @@ static void sigsys_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+ #endif
+ 
+ 
++#ifdef __APPLE__
++/* whether leaf 1 of Rosetta's table of CPUID leaves is at row1, in the table that CPUID answers from here */
++static BOOL is_cpuid_table( const unsigned int *row1, const unsigned int leaf7[4] )
++{
++    /* leaf 0 ends in the vendor string "GenuineIntel", leaf 1 follows, leaf 7 is six rows on */
++    if (row1[-3] != 0x756e6547 || row1[-2] != 0x6c65746e || row1[-1] != 0x49656e69) return FALSE;
++    if ((row1[0] & 0xfff00000) || !(row1[3] & (1 << 25))) return FALSE;  /* family and model, SSE in edx */
++    return !memcmp( row1 + 6 * 4, leaf7, 4 * sizeof(*leaf7) );
++}
++
++/***********************************************************************
++ *           init_x86_cpu
++ *
++ * With MAVRIK_X86_CPU=1, a program finds the processor that copy protection expects, where Rosetta differs: the
++ * breakpoints above, and three features in leaf 7 of CPUID, where Rosetta reports a CPU of 2013 at best. Copy
++ * protection built for later ones compares the leaf with what the instructions actually do and falls into an
++ * endless fault instead of saying so.
++ *
++ * The three features are really there: Rosetta runs CLFLUSHOPT, and this file emulates CLWB and RDPID. The
++ * Rosetta runtime keeps its CPUID leaves as a table of {eax, ebx, ecx, edx} rows in its own read-only image
++ * inside every translated process, and reads it for each CPUID a program executes. Set the bits in this
++ * process's copy of the leaf 7 row. There is a table with AVX and one without: only one whose leaf 7 row is
++ * exactly what CPUID answers in this process is changed.
++ */
++static void init_x86_cpu(void)
++{
++    static const unsigned int leaf7_ebx = 0x01800000, leaf7_ecx = 0x00400000;  /* CLFLUSHOPT and CLWB, RDPID */
++    const char *env = getenv( "MAVRIK_X86_CPU" );
++    const mach_port_t self = mach_task_self();
++    unsigned int leaf7[4] = { 7, 0, 0, 0 };
++    mach_vm_address_t addr = 0;
++    mach_vm_size_t size = 0;
++
++    if (!is_rosetta2 || !env || strcmp( env, "1" )) return;
++    x86_cpu = TRUE;
++    __asm__ volatile( "cpuid" : "+a"(leaf7[0]), "=b"(leaf7[1]), "+c"(leaf7[2]), "=d"(leaf7[3]) );
++    for (;; addr += size)
++    {
++        vm_region_basic_info_data_64_t info;
++        mach_msg_type_number_t data_size, count = VM_REGION_BASIC_INFO_COUNT_64;
++        mach_port_t object;
++        vm_offset_t data;
++        size_t i;
++
++        if (mach_vm_region( self, &addr, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count, &object )) break;
++        /* the runtime image: readable and executable, never writable, a few hundred kB */
++        if ((info.protection & VM_PROT_ALL) != (VM_PROT_READ | VM_PROT_EXECUTE) || size > 0x400000) continue;
++        /* search a copy: a region that can't be paged in fails here instead of faulting */
++        if (mach_vm_read( self, addr, size, &data, &data_size )) continue;
++        for (i = 4; i + 32 < data_size / sizeof(unsigned int); i++)
++        {
++            mach_vm_address_t copy = 0, target = addr;
++            vm_prot_t prot, max;
++
++            if (!is_cpuid_table( (const unsigned int *)data + i, leaf7 )) continue;
++            /* another thread may be running code in the row's page, so that can't be made writable, and only a copy
++             * of the image's own memory may run: change such a copy, and map it over the image in one call */
++            if (mach_vm_remap( self, &copy, size, 0, VM_FLAGS_ANYWHERE, self, addr, TRUE, &prot, &max, VM_INHERIT_COPY ))
++                continue;
++            if (!mach_vm_protect( self, copy, size, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY ))
++            {
++                ((unsigned int *)copy + i)[6 * 4 + 1] |= leaf7_ebx;
++                ((unsigned int *)copy + i)[6 * 4 + 2] |= leaf7_ecx;
++                if (!mach_vm_protect( self, copy, size, FALSE, VM_PROT_READ | VM_PROT_EXECUTE ))
++                    mach_vm_remap( self, &target, size, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, self, copy, FALSE,
++                                   &prot, &max, VM_INHERIT_COPY );
++            }
++            mach_vm_deallocate( self, copy, size );
++        }
++        mach_vm_deallocate( self, data, data_size );
++    }
++
++    leaf7[0] = 7;
++    leaf7[2] = 0;
++    __asm__ volatile( "cpuid" : "+a"(leaf7[0]), "=b"(leaf7[1]), "+c"(leaf7[2]), "=d"(leaf7[3]) );
++    x86_cpu_flags = (leaf7[1] & leaf7_ebx) == leaf7_ebx && (leaf7[2] & leaf7_ecx);
++    ERR_(seh)( "processor flags %s for %s: CPUID leaf 7 ebx %#x, ecx %#x\n", x86_cpu_flags ? "on" : "NOT on",
++               main_wargv ? debugstr_w( main_wargv[0] ) : "this process", leaf7[1], leaf7[2] );
++}
++#endif
++
++
+ /***********************************************************************
+  *           ldt_set_entry
+  */
+@@ -3064,6 +3653,7 @@ void signal_init_process(void)
+         else
+             is_rosetta2 = ret;
+     }
++    init_x86_cpu();
+ 
+     /* CW Hack 23427: __builtin_available presumably isn't signal-safe. */
+     if (__builtin_available( macOS 15.0, * ))
+diff --git a/dlls/ntdll/unix/thread.c b/dlls/ntdll/unix/thread.c
+index f1324c7..b0221db 100644
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -1104,6 +1104,9 @@ static void contexts_from_server( CONTEXT *context, struct context_data server_c
+  */
+ static DECLSPEC_NORETURN void pthread_exit_wrapper( int status )
+ {
++#if defined(__APPLE__) && defined(__x86_64__)
++    signal_exit_thread();
++#endif
+     close( ntdll_get_thread_data()->alert_fd );
+     close( ntdll_get_thread_data()->wait_fd[0] );
+     close( ntdll_get_thread_data()->wait_fd[1] );
+diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+index 0c68ca4..5cbfc0e 100644
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -309,6 +309,11 @@ extern BOOL virtual_check_buffer_for_read( const void *ptr, SIZE_T size );
+ extern BOOL virtual_check_buffer_for_write( void *ptr, SIZE_T size );
+ extern SIZE_T virtual_uninterrupted_read_memory( const void *addr, void *buffer, SIZE_T size );
+ extern NTSTATUS virtual_uninterrupted_write_memory( void *addr, const void *buffer, SIZE_T size );
++#ifdef __APPLE__
++extern BOOL virtual_guard_page( void *addr, BOOL guard );
++extern BOOL virtual_is_guarded_page( void *addr, BOOL open );
++extern void virtual_close_guarded_pages(void);
++#endif
+ extern void virtual_set_force_exec( BOOL enable );
+ extern void virtual_enable_write_exceptions( BOOL enable );
+ extern void virtual_set_large_address_space(void);
+@@ -326,6 +331,9 @@ extern void signal_init_threading(void);
+ extern NTSTATUS signal_alloc_thread( TEB *teb );
+ extern void signal_free_thread( TEB *teb );
+ extern void signal_init_process(void);
++#if defined(__APPLE__) && defined(__x86_64__)
++extern void signal_exit_thread(void);
++#endif
+ extern void DECLSPEC_NORETURN signal_start_thread( PRTL_THREAD_START_ROUTINE entry, void *arg,
+                                                    BOOL suspend, TEB *teb );
+ extern SYSTEM_SERVICE_TABLE KeServiceDescriptorTable[4];
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 4f8b03d..1a20f33 100644
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -241,6 +241,16 @@ static void *preload_reserve_start;
+ static void *preload_reserve_end;
+ static BOOL force_exec_prot;  /* whether to force PROT_EXEC on all PROT_READ mmaps */
+ static BOOL enable_write_exceptions;  /* raise exception on writes to executable memory */
++#ifdef __APPLE__
++/* pages kept from running, see virtual_guard_page() */
++static struct guarded_page
++{
++    char        *page;
++    unsigned int refs;
++    BOOL         open;  /* allowed to run for now */
++} guarded_pages[64];
++static unsigned int guarded_page_count;
++#endif
+ 
+ struct range_entry
+ {
+@@ -1932,6 +1942,21 @@ static NTSTATUS get_vprot_flags( DWORD protect, unsigned int *vprot, BOOL image
+  */
+ static inline int mprotect_exec( void *base, size_t size, int unix_prot )
+ {
++#ifdef __APPLE__
++    char *end = (char *)base + size;
++    unsigned int i;
++
++    for (i = 0; i < guarded_page_count; i++)
++    {
++        char *page = guarded_pages[i].page;
++
++        if (guarded_pages[i].open || page < (char *)base || page >= end) continue;
++        if (page > (char *)base && mprotect_exec( base, page - (char *)base, unix_prot )) return -1;
++        if (mprotect( page, host_page_size, unix_prot & ~PROT_EXEC )) return -1;
++        if (page + host_page_size == end) return 0;
++        return mprotect_exec( page + host_page_size, end - page - host_page_size, unix_prot );
++    }
++#endif
+     if (force_exec_prot && (unix_prot & PROT_READ) && !(unix_prot & PROT_EXEC))
+     {
+         TRACE( "forcing exec permission on %p-%p\n", base, (char *)base + size - 1 );
+@@ -4955,6 +4980,95 @@ NTSTATUS virtual_uninterrupted_write_memory( void *addr, const void *buffer, SIZ
+ }
+ 
+ 
++#ifdef __APPLE__
++/* apply a guarded page's protection; returns FALSE if the page's own protection doesn't let it run */
++static BOOL protect_guarded_page( char *page, BOOL apply )
++{
++    struct file_view *view = find_view( page, host_page_size );
++    BYTE commit;
++    int prot;
++
++    if (!view || (view->protect & VPROT_SYSTEM)) return FALSE;
++    commit = is_view_valloc( view ) ? 0 : VPROT_COMMITTED;  /* file mappings are always accessible */
++    prot = get_unix_prot( get_host_page_vprot( page ) | commit );
++    if (apply) mprotect_range( page, host_page_size, commit, 0 );
++    return (prot & PROT_EXEC) || (force_exec_prot && (prot & PROT_READ));
++}
++
++
++/***********************************************************************
++ *           virtual_guard_page
++ *
++ * Keep a page from running until each call with TRUE has had one with FALSE, without the program seeing it: the
++ * page's Windows protection stays, and a change of it (or a write watch) leaves the page out of the way of execution.
++ * Returns FALSE if too many pages are guarded.
++ */
++BOOL virtual_guard_page( void *addr, BOOL guard )
++{
++    char *page = ROUND_ADDR( addr, host_page_mask );
++    unsigned int i;
++    BOOL ret;
++    sigset_t sigset;
++
++    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
++    for (i = 0; i < guarded_page_count; i++) if (guarded_pages[i].page == page) break;
++    if (i == guarded_page_count && guard && i < ARRAY_SIZE(guarded_pages))
++        guarded_pages[guarded_page_count++] = (struct guarded_page){ .page = page };
++    if ((ret = i < guarded_page_count))
++    {
++        guarded_pages[i].refs += guard ? 1 : -1;
++        if (!guarded_pages[i].refs) guarded_pages[i] = guarded_pages[--guarded_page_count];
++        protect_guarded_page( page, TRUE );
++    }
++    server_leave_uninterrupted_section( &virtual_mutex, &sigset );
++    return ret;
++}
++
++
++/***********************************************************************
++ *           virtual_is_guarded_page
++ *
++ * Whether a page is guarded, and its own protection lets it run. With open it may run for now.
++ */
++BOOL virtual_is_guarded_page( void *addr, BOOL open )
++{
++    char *page = ROUND_ADDR( addr, host_page_mask );
++    BOOL ret = FALSE;
++    unsigned int i;
++    sigset_t sigset;
++
++    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
++    for (i = 0; i < guarded_page_count; i++) if (guarded_pages[i].page == page) break;
++    if (i < guarded_page_count && (ret = protect_guarded_page( page, FALSE )) && open && !guarded_pages[i].open)
++    {
++        guarded_pages[i].open = TRUE;
++        protect_guarded_page( page, TRUE );
++    }
++    server_leave_uninterrupted_section( &virtual_mutex, &sigset );
++    return ret;
++}
++
++
++/***********************************************************************
++ *           virtual_close_guarded_pages
++ */
++void virtual_close_guarded_pages(void)
++{
++    unsigned int i;
++    sigset_t sigset;
++
++    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
++    for (i = 0; i < guarded_page_count; i++)
++    {
++        if (!guarded_pages[i].open) continue;
++        guarded_pages[i].open = FALSE;
++        protect_guarded_page( guarded_pages[i].page, TRUE );
++    }
++    server_leave_uninterrupted_section( &virtual_mutex, &sigset );
++}
++#endif
++
++
+ /***********************************************************************
+  *           virtual_set_force_exec
+  *

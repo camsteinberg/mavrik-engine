@@ -72,3 +72,4 @@ change. DXMT's patches are in [dxmt](../dxmt/README.md).
 | [0068](0068-server-report-a-failed-connect-under-kqueue.patch) | server: Complete pending polls when a connect fails under kqueue | [athei/wine](https://github.com/athei/wine) |
 | [0069](0069-winhttp-websocket-owns-its-connection.patch) | winhttp: Move the connection from the request to the WebSocket | [MetalHorizon](https://github.com/alexandreunitypro/MetalHorizon-FH6-Mac-Launcher) |
 | [0070](0070-winebus-keep-iohid-devices-until-destroyed.patch) | winebus: Keep a reference to IOHID devices until they are destroyed | [athei/wine](https://github.com/athei/wine) |
+| [0071](0071-ntdll-processor-flags-and-breakpoints-under-rosetta.patch) | ntdll: Answer as an x86 processor does where Rosetta differs, with processor flags and breakpoints on request | Hrava, in [MacGameFix](https://github.com/MathiasKowoll/MacGameFix) |
