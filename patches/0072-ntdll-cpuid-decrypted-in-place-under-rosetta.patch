@@ -1,0 +1,76 @@
+From: Mathias Kowoll
+Date: Thu, 24 Dec 2026 01:00:00 -0600
+Subject: ntdll: Run a CPUID that Rosetta skipped after it was rewritten.
+
+Rosetta runs a block as it translated it, so a CPUID that the instruction
+before it decrypts is never run, and the thread faults on the bytes after it.
+
+(based on 0019-ntdll-rosetta-smc-cpuid.patch in MathiasKowoll/MacGameFix,
+LGPL-2.1-or-later)
+---
+
+diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
+index 9a617e5..a8fad86 100644
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -2384,6 +2384,40 @@ static inline BOOL emulate_rdpid( ucontext_t *sigcontext, CONTEXT *context )
+ }
+ #endif
+ 
++#ifdef __APPLE__
++/***********************************************************************
++ *           emulate_skipped_cpuid
++ *
++ * Rosetta runs a block of code as it translated it, even when one of its instructions has just rewritten
++ * the next one, where a CPU runs the new bytes. Copy protection decrypts a CPUID that way. When the old bytes
++ * start with a one-byte instruction, Rosetta goes on at the CPUID's second byte, 0xa2, which reads as
++ * mov %al,(imm64) with the eight bytes after it as the address. A fault on that address, with 0f a2 around RIP,
++ * is a CPUID that never ran: run it here and go on after it.
++ */
++static BOOL emulate_skipped_cpuid( ucontext_t *sigcontext, siginfo_t *siginfo )
++{
++    unsigned int eax = RAX_sig(sigcontext), ecx = RCX_sig(sigcontext), ebx, edx;
++    BYTE code[10];
++    ULONG_PTR addr;
++
++    if (!is_rosetta2) return FALSE;
++    if (virtual_uninterrupted_read_memory( (BYTE *)RIP_sig(sigcontext) - 1, code, sizeof(code) ) != sizeof(code))
++        return FALSE;
++    if (code[0] != 0x0f || code[1] != 0xa2) return FALSE;
++    memcpy( &addr, code + 2, sizeof(addr) );
++    if ((ULONG_PTR)siginfo->si_addr != addr) return FALSE;
++
++    __asm__ volatile( "cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx) );
++    RAX_sig(sigcontext) = eax;
++    RBX_sig(sigcontext) = ebx;
++    RCX_sig(sigcontext) = ecx;
++    RDX_sig(sigcontext) = edx;
++    RIP_sig(sigcontext) += 1;
++    TRACE_(seh)( "ran a CPUID that Rosetta skipped at %p\n", (void *)(RIP_sig(sigcontext) - 2) );
++    return TRUE;
++}
++#endif
++
+ /***********************************************************************
+  *           is_privileged_instr
+  *
+@@ -3054,6 +3088,7 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+          * -1; given anything else its handler resumes the same instruction and the fault repeats forever. */
+         if (is_rosetta2 && ((LONG64)siginfo->si_addr >> 47) != 0 && ((LONG64)siginfo->si_addr >> 47) != -1)
+         {
++            if (emulate_skipped_cpuid( ucontext, siginfo )) goto emulated;
+             TRACE_(seh)( "non-canonical address %p at %p\n", siginfo->si_addr, (void *)RIP_sig(ucontext) );
+             rec.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
+             rec.NumberParameters = 2;
+@@ -3070,6 +3105,11 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+             leave_handler( ucontext );
+             return;
+         }
++#ifdef __APPLE__
++        if (rec.ExceptionCode == EXCEPTION_ACCESS_VIOLATION &&
++            rec.ExceptionInformation[0] == EXCEPTION_WRITE_FAULT &&
++            emulate_skipped_cpuid( ucontext, siginfo )) goto emulated;
++#endif
+         if (rec.ExceptionCode == EXCEPTION_ACCESS_VIOLATION &&
+             rec.ExceptionInformation[0] == EXCEPTION_EXECUTE_FAULT)
+         {

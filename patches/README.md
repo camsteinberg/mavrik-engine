@@ -73,3 +73,4 @@ change. DXMT's patches are in [dxmt](../dxmt/README.md).
 | [0069](0069-winhttp-websocket-owns-its-connection.patch) | winhttp: Move the connection from the request to the WebSocket | [MetalHorizon](https://github.com/alexandreunitypro/MetalHorizon-FH6-Mac-Launcher) |
 | [0070](0070-winebus-keep-iohid-devices-until-destroyed.patch) | winebus: Keep a reference to IOHID devices until they are destroyed | [athei/wine](https://github.com/athei/wine) |
 | [0071](0071-ntdll-processor-flags-and-breakpoints-under-rosetta.patch) | ntdll: Answer as an x86 processor does where Rosetta differs, with processor flags and breakpoints on request | Hrava, in [MacGameFix](https://github.com/MathiasKowoll/MacGameFix) |
+| [0072](0072-ntdll-cpuid-decrypted-in-place-under-rosetta.patch) | ntdll: Run a CPUID that Rosetta skipped after it was rewritten | [MacGameFix](https://github.com/MathiasKowoll/MacGameFix) |
