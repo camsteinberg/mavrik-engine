@@ -1,0 +1,644 @@
+From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 04:15:00 -0500
+Subject: dxmt: Give back idle copies of dynamic buffers and textures.
+
+Every copy made for a discard was kept as long as its resource. Once a device
+holds more than 512 MB of old copies, each resource frees the spare ones it has
+not needed for 30 to 60 seconds, at most 32 copies or about 8 MB a Present.
+---
+
+diff --git a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
+index c354db3..07a9582 100644
+--- a/src/d3d11/d3d11_buffer.cpp
++++ b/src/d3d11/d3d11_buffer.cpp
+@@ -114,7 +114,7 @@ public:
+     structured = pDesc->MiscFlags & D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+     allow_raw_view = pDesc->MiscFlags & D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+     if (!(desc.BindFlags & kD3D11OutputBindFlags)) {
+-      dynamic_ = new DynamicBuffer(buffer_.ptr(), flags);
++      dynamic_ = new DynamicBuffer(buffer_.ptr(), flags, device->GetDXMTDevice().queue().dynamic_trimmer);
+     }
+   }
+ 
+diff --git a/src/d3d11/d3d11_texture_dynamic.cpp b/src/d3d11/d3d11_texture_dynamic.cpp
+index 12479e8..5f1db66 100644
+--- a/src/d3d11/d3d11_texture_dynamic.cpp
++++ b/src/d3d11/d3d11_texture_dynamic.cpp
+@@ -136,7 +136,8 @@ HRESULT CreateDynamicTextureInternal(MTLD3D11Device *pDevice,
+     Subresource subresource;
+     subresource.buffer = new Buffer(buf_len, pDevice->GetMTLDevice());
+     subresource.buffer->rename(subresource.buffer->allocate(buffer_flags));
+-    subresource.dynamic = new DynamicBuffer(subresource.buffer.ptr(), buffer_flags);
++    subresource.dynamic =
++        new DynamicBuffer(subresource.buffer.ptr(), buffer_flags, pDevice->GetDXMTDevice().queue().dynamic_trimmer);
+     subresource.bytes_per_row = bpr;
+     subresource.bytes_per_depth = bpi;
+ 
+diff --git a/src/d3d11/d3d11_texture_linear.cpp b/src/d3d11/d3d11_texture_linear.cpp
+index 15c6d15..f97845d 100644
+--- a/src/d3d11/d3d11_texture_linear.cpp
++++ b/src/d3d11/d3d11_texture_linear.cpp
+@@ -71,7 +71,9 @@ TDynamicLinearTexture(
+         memcpy(allocation->mappedMemory, pInitialData->pSysMem, bytes_per_image);
+       }
+     }
+-    dynamic_ = new DynamicLinearTexture(this->texture_.ptr(), flags);
++    dynamic_ = new DynamicLinearTexture(
++        this->texture_.ptr(), flags, bytes_per_image, this->m_parent->GetDXMTDevice().queue().dynamic_trimmer
++    );
+   }
+   Rc<StagingResource> staging(UINT) final { return nullptr; }
+   Rc<DynamicBuffer> dynamicBuffer(UINT*, UINT*) final { return {}; };
+diff --git a/src/dxmt/dxmt_command_queue.hpp b/src/dxmt/dxmt_command_queue.hpp
+index e8bc59a..2d32ef9 100644
+--- a/src/dxmt/dxmt_command_queue.hpp
++++ b/src/dxmt/dxmt_command_queue.hpp
+@@ -26,6 +26,7 @@
+ #include "dxmt_command_list.hpp"
+ #include "dxmt_context.hpp"
+ #include "dxmt_counter.hpp"
++#include "dxmt_dynamic_copies.hpp"
+ #include "dxmt_occlusion_query.hpp"
+ #include "dxmt_resource_initializer.hpp"
+ #include "dxmt_ring_bump_allocator.hpp"
+@@ -34,9 +35,11 @@
+ #include "thread.hpp"
+ #include "util_cpu_fence.hpp"
+ #include <atomic>
++#include <chrono>
+ #include <cstddef>
+ #include <cstdint>
+ #include <cstdlib>
++#include <memory>
+ #include <span>
+ 
+ namespace dxmt {
+@@ -181,6 +184,12 @@ private:
+ 
+   void WaitFramePresented(uint64_t frame);
+ 
++  static uint64_t
++  SteadyMs() {
++    auto now = std::chrono::steady_clock::now().time_since_epoch();
++    return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
++  }
++
+   dxmt::thread encodeThread;
+   dxmt::thread finishThread;
+   WMT::Device device;
+@@ -211,6 +220,9 @@ public:
+   FrameStatisticsContainer statistics;
+   ResourceInitializer initializer;
+   CounterPool counter_pool;
++  // Frees idle copies of dynamic resources at each Present.
++  const std::shared_ptr<DynamicCopyTrimmer<dxmt::mutex>> dynamic_trimmer =
++      std::make_shared<DynamicCopyTrimmer<dxmt::mutex>>();
+ 
+   CommandQueue(WMT::Device device);
+ 
+@@ -282,6 +294,7 @@ public:
+       statistics.at(frame_count).present_latency_interval += (t1 - t0);
+     }
+     statistics.at(frame_count).latency = max_latency_;
++    dynamic_trimmer->tick(cpu_coherent.signaledValue(), SteadyMs());
+   }
+ 
+   uint32_t GetMaxLatency() { return max_latency_; }
+diff --git a/src/dxmt/dxmt_dynamic.cpp b/src/dxmt/dxmt_dynamic.cpp
+index ce7941e..5db7654 100644
+--- a/src/dxmt/dxmt_dynamic.cpp
++++ b/src/dxmt/dxmt_dynamic.cpp
+@@ -2,64 +2,36 @@
+ #include "dxmt_texture.hpp"
+ 
+ namespace dxmt {
+-DynamicBuffer::DynamicBuffer(Buffer *buffer, Flags<BufferAllocationFlag> flags) :
+-    buffer(buffer),
+-    flags_(flags),
+-    name_(buffer->current()) {}
+ 
+-void
+-DynamicBuffer::incRef() {
+-  refcount_.fetch_add(1u, std::memory_order_acquire);
+-};
++// A copy is a whole buffer, or one page of suballocations (dxmt_buffer.cpp).
++static uint64_t
++BytesPerCopy(Buffer *buffer, Flags<BufferAllocationFlag> flags) {
++  if (flags.test(BufferAllocationFlag::SuballocateFromOnePage) && buffer->length() <= DXMT_PAGE_SIZE)
++    return DXMT_PAGE_SIZE;
++  return buffer->length();
++}
+ 
+-void
+-DynamicBuffer::decRef() {
+-  if (refcount_.fetch_sub(1u, std::memory_order_release) == 1u)
+-    delete this;
+-};
++DynamicBuffer::DynamicBuffer(Buffer *buffer, Flags<BufferAllocationFlag> flags, std::shared_ptr<DynamicTrimmer> trimmer) :
++    DynamicCopies(Rc<BufferAllocation>(buffer->current()), BytesPerCopy(buffer, flags), std::move(trimmer)),
++    buffer(buffer),
++    flags_(flags) {}
+ 
+ Rc<BufferAllocation>
+ DynamicBuffer::allocate(uint64_t coherent_seq_id) {
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+-  Rc<BufferAllocation> ret;
+-  for (;;) {
+-    if (fifo.empty()) {
+-      break;
+-    }
+-    auto entry = fifo.front();
+-    if (entry.will_free_at > coherent_seq_id) {
+-      break;
+-    }
+-    ret = std::move(entry.allocation);
+-    fifo.pop();
+-    break;
+-  }
+-  if (!ret.ptr())
++  Rc<BufferAllocation> ret = takeLocked(coherent_seq_id);
++  if (!ret.ptr()) {
+     ret = buffer->allocate(flags_);
++    madeCopyLocked();
++  }
+   return ret;
+ }
+ 
+ void
+ DynamicBuffer::updateImmediateName(uint64_t current_seq_id, Rc<BufferAllocation> &&allocation, uint32_t suballocation, bool owned_by_command_list) {
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+-  if (!owned_by_command_list_)
+-    fifo.push(QueueEntry{.allocation = std::move(name_), .will_free_at = current_seq_id});
+-  name_ = std::move(allocation);
++  renameLocked(current_seq_id, std::move(allocation), owned_by_command_list);
+   name_suballocation_ = suballocation;
+-  owned_by_command_list_ = owned_by_command_list;
+-}
+-
+-void
+-DynamicBuffer::recycle(uint64_t current_seq_id, Rc<BufferAllocation> &&allocation) {
+-  std::lock_guard<dxmt::mutex> lock(mutex_);
+-  if (owned_by_command_list_) {
+-    if (name_.ptr() == allocation.ptr()) {
+-      owned_by_command_list_ = false;
+-      auto _ = std::move(allocation);
+-      return;
+-    }
+-  }
+-  fifo.push(QueueEntry{.allocation = std::move(allocation), .will_free_at = current_seq_id});
+ }
+ 
+ uint32_t
+@@ -70,63 +42,28 @@ DynamicBuffer::nextSuballocation() {
+   return 0;
+ }
+ 
+-DynamicLinearTexture::DynamicLinearTexture(Texture *texture, Flags<TextureAllocationFlag> flags) :
++DynamicLinearTexture::DynamicLinearTexture(
++    Texture *texture, Flags<TextureAllocationFlag> flags, uint64_t bytes_per_copy, std::shared_ptr<DynamicTrimmer> trimmer
++) :
++    DynamicCopies(Rc<TextureAllocation>(texture->current()), bytes_per_copy, std::move(trimmer)),
+     texture(texture),
+-    flags_(flags),
+-    name_(texture->current()) {}
+-
+-void
+-DynamicLinearTexture::incRef() {
+-  refcount_.fetch_add(1u, std::memory_order_acquire);
+-};
+-
+-void
+-DynamicLinearTexture::decRef() {
+-  if (refcount_.fetch_sub(1u, std::memory_order_release) == 1u)
+-    delete this;
+-};
++    flags_(flags) {}
+ 
+ Rc<TextureAllocation>
+ DynamicLinearTexture::allocate(uint64_t coherent_seq_id) {
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+-  Rc<TextureAllocation> ret;
+-  for (;;) {
+-    if (fifo.empty()) {
+-      break;
+-    }
+-    auto entry = fifo.front();
+-    if (entry.will_free_at > coherent_seq_id) {
+-      break;
+-    }
+-    ret = std::move(entry.allocation);
+-    fifo.pop();
+-    break;
+-  }
+-  if (!ret.ptr())
++  Rc<TextureAllocation> ret = takeLocked(coherent_seq_id);
++  if (!ret.ptr()) {
+     ret = texture->allocate(flags_);
++    madeCopyLocked();
++  }
+   return ret;
+ }
+ 
+ void
+ DynamicLinearTexture::updateImmediateName(uint64_t current_seq_id, Rc<TextureAllocation> &&allocation, bool owned_by_command_list) {
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+-  if (!owned_by_command_list_)
+-    fifo.push(QueueEntry{.allocation = std::move(name_), .will_free_at = current_seq_id});
+-  name_ = std::move(allocation);
+-  owned_by_command_list_ = owned_by_command_list;
+-}
+-
+-void
+-DynamicLinearTexture::recycle(uint64_t current_seq_id, Rc<TextureAllocation> &&allocation) {
+-  std::lock_guard<dxmt::mutex> lock(mutex_);
+-  if (owned_by_command_list_) {
+-    if (name_.ptr() == allocation.ptr()) {
+-      owned_by_command_list_ = false;
+-      auto _ = std::move(allocation);
+-      return;
+-    }
+-  }
+-  fifo.push(QueueEntry{.allocation = std::move(allocation), .will_free_at = current_seq_id});
++  renameLocked(current_seq_id, std::move(allocation), owned_by_command_list);
+ }
+ 
+ } // namespace dxmt
+diff --git a/src/dxmt/dxmt_dynamic.hpp b/src/dxmt/dxmt_dynamic.hpp
+index 9ee3b1d..8483ed9 100644
+--- a/src/dxmt/dxmt_dynamic.hpp
++++ b/src/dxmt/dxmt_dynamic.hpp
+@@ -1,25 +1,19 @@
+ #pragma once
+ #include "dxmt_buffer.hpp"
++#include "dxmt_dynamic_copies.hpp"
+ #include "dxmt_texture.hpp"
+-#include <queue>
++#include "thread.hpp"
+ 
+ namespace dxmt {
+ 
+-class DynamicBuffer {
+-public:
+-  void incRef();
+-  void decRef();
++using DynamicTrimmer = DynamicCopyTrimmer<dxmt::mutex>;
+ 
++class DynamicBuffer final : public DynamicCopies<Rc<BufferAllocation>, dxmt::mutex> {
++public:
+   Rc<BufferAllocation> allocate(uint64_t coherent_seq_id);
+   void updateImmediateName(uint64_t current_seq_id, Rc<BufferAllocation> &&allocation, uint32_t suballocation, bool owned_by_command_list);
+-  void recycle(uint64_t current_seq_id, Rc<BufferAllocation> &&allocation);
+   uint32_t nextSuballocation();
+ 
+-  Rc<BufferAllocation>
+-  immediateName() {
+-    return name_;
+-  }
+-
+   uint32_t
+   immediateSuballocation() {
+     return name_suballocation_;
+@@ -30,12 +24,7 @@ public:
+     return name_->mappedMemory(name_suballocation_);
+   }
+ 
+-  DynamicBuffer(Buffer *buffer, Flags<BufferAllocationFlag> flags);
+-
+-  struct QueueEntry {
+-    Rc<BufferAllocation> allocation;
+-    uint64_t will_free_at;
+-  };
++  DynamicBuffer(Buffer *buffer, Flags<BufferAllocationFlag> flags, std::shared_ptr<DynamicTrimmer> trimmer);
+ 
+   /**
+    * readonly
+@@ -44,39 +33,23 @@ public:
+ 
+ private:
+   Flags<BufferAllocationFlag> flags_;
+-  std::atomic<uint32_t> refcount_ = {0u};
+-  std::queue<QueueEntry> fifo;
+-  dxmt::mutex mutex_;
+-  Rc<BufferAllocation> name_;
+   uint32_t name_suballocation_ = 0;
+-  bool owned_by_command_list_ = false;
+ };
+ 
+-class DynamicLinearTexture {
++class DynamicLinearTexture final : public DynamicCopies<Rc<TextureAllocation>, dxmt::mutex> {
+ public:
+-  void incRef();
+-  void decRef();
+-
+   Rc<TextureAllocation> allocate(uint64_t coherent_seq_id);
+   void updateImmediateName(uint64_t current_seq_id, Rc<TextureAllocation> &&allocation, bool owned_by_command_list);
+-  void recycle(uint64_t current_seq_id, Rc<TextureAllocation> &&allocation);
+-
+-  Rc<TextureAllocation>
+-  immediateName() {
+-    return name_;
+-  };
+ 
+   void *
+   mappedMemory() {
+     return name_->mappedMemory;
+   }
+ 
+-  DynamicLinearTexture(Texture *buffer, Flags<TextureAllocationFlag> flags);
++  DynamicLinearTexture(
++      Texture *texture, Flags<TextureAllocationFlag> flags, uint64_t bytes_per_copy, std::shared_ptr<DynamicTrimmer> trimmer
++  );
+ 
+-  struct QueueEntry {
+-    Rc<TextureAllocation> allocation;
+-    uint64_t will_free_at;
+-  };
+   /**
+    * readonly
+    */
+@@ -84,11 +57,6 @@ public:
+ 
+ private:
+   Flags<TextureAllocationFlag> flags_;
+-  std::atomic<uint32_t> refcount_ = {0u};
+-  std::queue<QueueEntry> fifo;
+-  dxmt::mutex mutex_;
+-  Rc<TextureAllocation> name_;
+-  bool owned_by_command_list_ = false;
+ };
+ 
+ } // namespace dxmt
+diff --git a/src/dxmt/dxmt_dynamic_copies.hpp b/src/dxmt/dxmt_dynamic_copies.hpp
+new file mode 100644
+index 0000000..57ad579
+--- /dev/null
++++ b/src/dxmt/dxmt_dynamic_copies.hpp
+@@ -0,0 +1,268 @@
++/*
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * The copies of a dynamic resource, and giving back the ones it no longer needs.
++ *
++ * A discard gives the resource another copy while the GPU may still read the old ones. A copy the GPU is done with is
++ * reused, the oldest first. Making copies again costs a hitch, so they are all kept until the resources together hold
++ * more than keep_bytes. Then each resource gives back, a few at each Present, the spare copies it never ran down to
++ * over the last kWindowMs: no peak in that time needed them. It keeps kKeepSpare of those.
++ *
++ * No Windows or Metal dependency, so a host program can test it.
++ */
++
++#pragma once
++
++#include <algorithm>
++#include <atomic>
++#include <cstddef>
++#include <cstdint>
++#include <deque>
++#include <list>
++#include <memory>
++#include <mutex>
++#include <utility>
++
++namespace dxmt {
++
++// The resources with spare copies to give back. Shared by the command queue and its resources.
++// Lock order: the trimmer takes a resource's lock only with try_lock; a resource may take the trimmer's under its own.
++template <typename Mutex> class DynamicCopyTrimmer {
++public:
++  static constexpr uint64_t kWindowMs = 30000; // a resource looks back one to two of these
++  static constexpr size_t kKeepSpare = 2;
++  static constexpr unsigned kFreesPerTick = 32;
++  static constexpr int64_t kFreedBytesPerTick = 8ll << 20; // freeing takes time by size: stop once this much is freed
++  static constexpr unsigned kVisitsPerTick = 64;
++  static constexpr uint64_t kMaxStepMs = 1000;
++  static constexpr uint64_t kCopyAlignment = 16384; // Metal takes whole pages of the Mac's own size for a copy
++
++  // What one Present may still free. The copy that reaches the byte limit is freed, so a large one is never stuck.
++  struct Budget {
++    unsigned copies = kFreesPerTick;
++    int64_t bytes = kFreedBytesPerTick;
++
++    bool
++    left() const {
++      return copies && bytes > 0;
++    }
++  };
++
++  class Target {
++    friend class DynamicCopyTrimmer;
++
++  protected:
++    ~Target() = default;
++    // Frees idle copies within `budget`. Clears listed_ and returns false when there is nothing left to watch.
++    virtual bool trim(uint64_t coherent, uint64_t now_ms, Budget &budget) = 0;
++
++    bool listed_ = false; // written under both locks, read under either
++
++  private:
++    typename std::list<Target *>::iterator pos_;
++  };
++
++  explicit DynamicCopyTrimmer(uint64_t keep_bytes = 512ull << 20) : keep_bytes_(keep_bytes) {}
++
++  // The old copies of all resources.
++  void
++  addBytes(int64_t bytes) {
++    bytes_.fetch_add(bytes, std::memory_order_relaxed);
++  }
++
++  int64_t
++  bytes() const {
++    return bytes_.load(std::memory_order_relaxed);
++  }
++
++  bool
++  overBudget() const {
++    return bytes() > (int64_t)keep_bytes_;
++  }
++
++  void
++  add(Target *target) {
++    std::lock_guard<Mutex> lock(mutex_);
++    target->pos_ = targets_.insert(targets_.end(), target);
++    target->listed_ = true;
++  }
++
++  // Before a target is destroyed.
++  void
++  remove(Target *target) {
++    std::lock_guard<Mutex> lock(mutex_);
++    if (target->listed_)
++      targets_.erase(target->pos_);
++  }
++
++  // At each Present. `coherent`: the newest command chunk the GPU finished. A pause without Presents, such as a level
++  // load, counts as kMaxStepMs, so it does not shorten the look back.
++  void
++  tick(uint64_t coherent, uint64_t steady_ms) {
++    std::lock_guard<Mutex> lock(mutex_);
++    now_ms_ += std::min(steady_ms - std::min(steady_ms, last_tick_ms_), kMaxStepMs);
++    last_tick_ms_ = steady_ms;
++    Budget budget;
++    for (size_t n = std::min<size_t>(targets_.size(), kVisitsPerTick); n && budget.left() && overBudget(); n--) {
++      Target *target = targets_.front();
++      if (target->trim(coherent, now_ms_, budget)) {
++        targets_.splice(targets_.end(), targets_, targets_.begin());
++      } else {
++        targets_.pop_front();
++      }
++    }
++  }
++
++private:
++  Mutex mutex_;
++  std::list<Target *> targets_;
++  uint64_t last_tick_ms_ = 0;
++  const uint64_t keep_bytes_;
++  uint64_t now_ms_ = 0;
++  std::atomic<int64_t> bytes_{0};
++};
++
++// A dynamic resource's current copy ("name") and its older ones.
++template <typename Alloc, typename Mutex> class DynamicCopies : public DynamicCopyTrimmer<Mutex>::Target {
++public:
++  using Trimmer = DynamicCopyTrimmer<Mutex>;
++
++  void
++  incRef() {
++    refcount_.fetch_add(1u, std::memory_order_acquire);
++  }
++
++  void
++  decRef() {
++    if (refcount_.fetch_sub(1u, std::memory_order_acq_rel) == 1u) {
++      trimmer_->remove(this);
++      delete this;
++    }
++  }
++
++  Alloc
++  immediateName() {
++    return name_;
++  }
++
++  // A command list gives back a copy it used.
++  void
++  recycle(uint64_t current_seq_id, Alloc &&allocation) {
++    std::lock_guard<Mutex> lock(mutex_);
++    if (owned_by_command_list_ && name_.ptr() == allocation.ptr()) {
++      owned_by_command_list_ = false;
++      auto _ = std::move(allocation);
++      return;
++    }
++    pushLocked(current_seq_id, std::move(allocation));
++  }
++
++protected:
++  DynamicCopies(Alloc &&name, uint64_t bytes_per_copy, std::shared_ptr<Trimmer> trimmer) :
++      name_(std::move(name)),
++      bytes_per_copy_((bytes_per_copy + Trimmer::kCopyAlignment - 1) & ~(Trimmer::kCopyAlignment - 1)),
++      trimmer_(std::move(trimmer)) {}
++  virtual ~DynamicCopies() {
++    trimmer_->addBytes(-(int64_t)(old_copies_ * bytes_per_copy_));
++  }
++
++  // After allocating because takeLocked had none.
++  void
++  madeCopyLocked() {
++    old_copies_++;
++    trimmer_->addBytes((int64_t)bytes_per_copy_);
++  }
++
++  // The oldest copy the GPU is done with, or an empty Alloc.
++  Alloc
++  takeLocked(uint64_t coherent) {
++    retireLocked(coherent);
++    if (spare_.empty()) {
++      least_spare_ = 0;
++      return Alloc();
++    }
++    Alloc ret = std::move(spare_.front());
++    spare_.pop_front();
++    least_spare_ = std::min(least_spare_, spare_.size());
++    return ret;
++  }
++
++  void
++  renameLocked(uint64_t current_seq_id, Alloc &&next, bool owned_by_command_list) {
++    if (!owned_by_command_list_)
++      pushLocked(current_seq_id, std::move(name_));
++    name_ = std::move(next);
++    owned_by_command_list_ = owned_by_command_list;
++  }
++
++  size_t
++  oldCopiesLocked() const {
++    return busy_.size() + spare_.size();
++  }
++
++  Mutex mutex_;
++  Alloc name_;
++
++private:
++  struct Busy {
++    Alloc allocation;
++    uint64_t will_free_at;
++  };
++
++  bool
++  trim(uint64_t coherent, uint64_t now_ms, typename Trimmer::Budget &budget) final {
++    std::unique_lock<Mutex> lock(mutex_, std::try_to_lock);
++    if (!lock.owns_lock())
++      return true;
++    retireLocked(coherent);
++    if (now_ms >= window_start_ms_ + Trimmer::kWindowMs) {
++      least_spare_before_ = least_spare_;
++      least_spare_ = spare_.size();
++      window_start_ms_ = now_ms;
++    }
++    size_t unneeded = std::min(least_spare_before_, least_spare_);
++    while (budget.left() && trimmer_->overBudget() && unneeded > Trimmer::kKeepSpare) {
++      spare_.pop_front();
++      unneeded--;
++      least_spare_before_--;
++      least_spare_--;
++      budget.copies--;
++      budget.bytes -= (int64_t)bytes_per_copy_;
++      old_copies_--;
++      trimmer_->addBytes(-(int64_t)bytes_per_copy_);
++    }
++    this->listed_ = oldCopiesLocked() > Trimmer::kKeepSpare;
++    return this->listed_;
++  }
++
++  void
++  pushLocked(uint64_t will_free_at, Alloc &&allocation) {
++    busy_.push_back(Busy{std::move(allocation), will_free_at});
++    if (!this->listed_ && oldCopiesLocked() > Trimmer::kKeepSpare)
++      trimmer_->add(this);
++  }
++
++  void
++  retireLocked(uint64_t coherent) {
++    while (!busy_.empty() && busy_.front().will_free_at <= coherent) {
++      spare_.push_back(std::move(busy_.front().allocation));
++      busy_.pop_front();
++    }
++  }
++
++  std::atomic<uint32_t> refcount_ = {0u};
++  std::deque<Busy> busy_;   // the GPU may still use these, oldest first
++  std::deque<Alloc> spare_; // the GPU is done with these, oldest first
++  // The fewest spare copies left after a reuse, in this window and the one before.
++  size_t least_spare_ = 0, least_spare_before_ = 0;
++  uint64_t window_start_ms_ = 0; // on the trimmer's clock
++  bool owned_by_command_list_ = false;
++  uint64_t old_copies_ = 0; // every copy but one: queued or held by command lists
++  const uint64_t bytes_per_copy_;
++  std::shared_ptr<Trimmer> trimmer_;
++};
++
++} // namespace dxmt

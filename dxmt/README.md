@@ -8,6 +8,7 @@ Mavrik Engine builds [DXMT](https://github.com/3Shain/dxmt) from source, with th
 | [0002](patches/0002-frame-latency-to-presentation.patch) | d3d11: Count the frame latency limit to presentation |
 | [0003](patches/0003-sync-interval-in-refreshes-under-a-limit.patch) | d3d11: Count SyncInterval in display refreshes |
 | [0004](patches/0004-nvapi-driver-version-names-the-full-adapter.patch) | nvapi: Report the full adapter name with the driver version |
+| [0005](patches/0005-give-back-idle-copies-of-dynamic-resources.patch) | dxmt: Give back idle copies of dynamic buffers and textures |
 
 [build-dxmt.sh](../scripts/build-dxmt.sh) follows DXMT's own release build. The commit and every build dependency are
 pinned in [inputs.json](../inputs.json). Only the 64-bit libraries are built.
