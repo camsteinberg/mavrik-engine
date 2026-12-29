@@ -103,7 +103,7 @@ index e385e9bd..c205a93e 100644
  	MVKSmallVector<uint32_t, kMVKDefaultAttachmentCount> _colorAttachmentLocations;
  	std::unordered_map<uint32_t, id<MTLRenderPipelineState>> _multiviewMTLPipelineStates;
 diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
-index 5d791913..0d39f80b 100644
+index 5d791913..9dc8d5d9 100644
 --- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
 +++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
 @@ -1184,13 +1184,18 @@ static bool usesConstantColor(MVKRenderStateFlags dynamic, const VkPipelineColor
@@ -265,7 +265,7 @@ index 5d791913..0d39f80b 100644
  			MTLRenderPipelineColorAttachmentDescriptor* colorDesc = plDesc.colorAttachments[caLoc];
              colorDesc.pixelFormat = mtlPixFmt;
  
-@@ -2164,13 +2246,41 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+@@ -2164,13 +2246,43 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
  	}
  
  	// The number of reserved bindings we need for the vertex stage is determined from the largest vertex
@@ -274,7 +274,9 @@ index 5d791913..0d39f80b 100644
 +	// plus one that supplies zeros if the vertex shader reads inputs that the app did not describe.
 +	uint32_t vtxBuffCnt = (maxBinding + 1) + xltdBuffCnt;
 +	initUndescribedVertexInputs(pCreateInfo);
-+	if ( !_undescribedVertexInputs.empty() && vtxBuffCnt < getMetalFeatures().maxPerStageBufferCount ) {
++	// Vertex buffers count down from the last Metal index, so that buffer must stay above the descriptor buffers.
++	if ( !_undescribedVertexInputs.empty() &&
++		vtxBuffCnt + _descriptorBufferCounts.stages[kMVKShaderStageVertex] < getMetalFeatures().maxPerStageBufferCount ) {
 +		_undescribedVertexInputBinding = vtxBuffCnt++;
 +	}
  	mvkClear<uint32_t>(_reservedVertexAttributeBufferCount.stages, kMVKShaderStageCount);
@@ -309,7 +311,7 @@ index 5d791913..0d39f80b 100644
  // Initializes the vertex attributes in a shader conversion configuration.
  void MVKGraphicsPipeline::addVertexInputToShaderConversionConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
                                                                   const VkGraphicsPipelineCreateInfo* pCreateInfo) {
-@@ -2221,6 +2331,18 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+@@ -2221,6 +2333,18 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
  
          shaderConfig.shaderInputs.push_back(si);
      }
@@ -328,7 +330,7 @@ index 5d791913..0d39f80b 100644
  }
  
  // Initializes the shader outputs in a shader conversion config from the next stage input.
-@@ -2245,6 +2367,36 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+@@ -2245,6 +2369,36 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
      }
  }
  
