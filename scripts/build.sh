@@ -10,6 +10,7 @@
 #                    are part of the cache keys and of the engine's build-info.json
 #   3. build-dxmt.sh DXMT's 64-bit files from source with dxmt/patches, into WORK/dxmt-install (its
 #                    LLVM is cached in WORK/dxmt-llvm)
+#      build-moltenvk.sh  libMoltenVK.dylib from source with moltenvk/patches, into WORK/moltenvk-install
 #   4. prepare.sh    the Wine sources, the patches, the addons.c check, the GStreamer packages
 #   5. build-deps.sh our Unix libraries, into WORK/deps
 #   6. build-wine.sh Wine, into WORK/wine-install
@@ -25,7 +26,7 @@
 #   FRESH=1     rebuild every step
 set -euo pipefail
 
-[ $# -ge 1 ] || { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 INPUTS="$REPO/inputs.json"
 mkdir -p "$1"
@@ -86,6 +87,8 @@ sw_vers | paste -sd ' ' -
 echo "::endgroup::"
 
 bash "$S/build-dxmt.sh" "$WORK"
+
+bash "$S/build-moltenvk.sh" "$WORK"
 
 bash "$S/prepare.sh" "$WORK/downloads/paths.json" "$INPUTS" "$WORK"
 

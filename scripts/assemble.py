@@ -277,16 +277,17 @@ class Assembler:
         print("Wine opens these by name:", sonames)
         libdir = os.path.join(self.engine, "lib")
         os.makedirs(libdir, exist_ok=True)
-        # MoltenVK, thinned to the engine's architecture.
-        member = "MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib"
-        dest = os.path.join(libdir, "libMoltenVK.dylib")
-        with tempfile.TemporaryDirectory(prefix="moltenvk-") as mvk:
-            run(["tar", "-xf", self.paths["moltenvk"], "-C", mvk, member, "MoltenVK/LICENSE"])
-            run(["lipo", "-thin", "x86_64", os.path.join(mvk, member), "-output", dest])
-            os.makedirs(os.path.join(self.work, "notices"), exist_ok=True)
-            shutil.copy(os.path.join(mvk, "MoltenVK", "LICENSE"), os.path.join(self.work, "notices", "MoltenVK-LICENSE"))
+        # MoltenVK, the file build-moltenvk.sh made and recorded.
+        pin = self.inputs["inputs"]["moltenvk-source"]
+        root = os.path.join(self.work, "moltenvk-install")
+        record = json.load(open(os.path.join(root, ".build", "moltenvk.json")))
+        src, dest = os.path.join(root, "libMoltenVK.dylib"), os.path.join(libdir, "libMoltenVK.dylib")
+        if record["commit"] != pin["commit"] or sha256(src) != record["file"]:
+            sys.exit(f"WORK/moltenvk-install is not build-moltenvk.sh's build of the pinned {pin['commit']}")
+        shutil.copyfile(src, dest)
         os.chmod(dest, 0o644)
         self.mark(dest, "moltenvk")
+        self.untouched.add(self.rel(dest))
         for define, name in sorted(sonames.items()):
             if name == "libMoltenVK.dylib":
                 continue

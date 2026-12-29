@@ -1,0 +1,610 @@
+From: Cam Steinberg <44071470+camsteinberg@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 19:10:00 -0500
+Subject: Create pipelines whose shaders do not match their state.
+
+Metal refuses a pipeline when the vertex shader reads an attribute that is not described,
+the fragment shader reads an input that no stage writes, or a float is written to a 32-bit
+integer attachment. Vulkan forbids all three, but other drivers accept them (MoltenVK
+issue 2054). The first two read zeros now, and the third writes the bits of the float.
+Each shader's inputs and outputs are read once and kept with its module.
+
+Needs spirv-cross/0001. Reading undescribed attributes from a placeholder, and declaring
+the attachment as a float format, follow alexdremov/MoltenVK (Apache-2.0).
+---
+
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h
+index 0a4d180e..b8194386 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h
+@@ -88,8 +88,9 @@ struct MVKVertexBufferBinder {
+ 	SEL _setOffset;
+ 	SEL _setBufferDynamic;
+ 	SEL _setOffsetDynamic;
++	SEL _setBytes;
+ 	template <typename T> static MVKVertexBufferBinder Create() {
+-		return { T::selSetBuffer(), T::selSetOffset(), T::selSetBufferDynamic(), T::selSetOffsetDynamic() };
++		return { T::selSetBuffer(), T::selSetOffset(), T::selSetBufferDynamic(), T::selSetOffsetDynamic(), T::selSetBytes() };
+ 	}
+ 	void setBuffer(id<MTLCommandEncoder> encoder, id<MTLBuffer> buffer, NSUInteger offset, NSUInteger index) const {
+ 		reinterpret_cast<void(*)(id, SEL, id<MTLBuffer>, NSUInteger, NSUInteger)>(objc_msgSend)(encoder, _setBuffer, buffer, offset, index);
+@@ -97,6 +98,9 @@ struct MVKVertexBufferBinder {
+ 	void setBufferOffset(id<MTLCommandEncoder> encoder, NSUInteger offset, NSUInteger index) const {
+ 		reinterpret_cast<void(*)(id, SEL, NSUInteger, NSUInteger)>(objc_msgSend)(encoder, _setOffset, offset, index);
+ 	}
++	void setBytes(id<MTLCommandEncoder> encoder, const void* bytes, NSUInteger length, NSUInteger index) const {
++		reinterpret_cast<void(*)(id, SEL, const void*, NSUInteger, NSUInteger)>(objc_msgSend)(encoder, _setBytes, bytes, length, index);
++	}
+ 	void setBufferDynamic(id<MTLCommandEncoder> encoder, id<MTLBuffer> buffer, NSUInteger offset, NSUInteger stride, NSUInteger index) const {
+ 		reinterpret_cast<void(*)(id, SEL, id<MTLBuffer>, NSUInteger, NSUInteger, NSUInteger)>(objc_msgSend)(encoder, _setBufferDynamic, buffer, offset, stride, index);
+ 	}
+@@ -273,6 +277,8 @@ struct MVKStageResourceBindings {
+ 	}
+ 	static Buffer NullBuffer() { return { nil, 0 }; }
+ 	static Buffer InvalidBuffer() { return { nil, ~0ull }; }
++	/** The zeros read by the vertex shader inputs that the app did not describe. */
++	static Buffer ZeroBuffer() { return { nil, ~0ull - 1 }; }
+ };
+ 
+ template <typename T>
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm
+index 199172a0..06bca22c 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.mm
+@@ -820,6 +820,15 @@ static void bindVertexBuffersTemplate(id<MTLCommandEncoder> encoder,
+ 		bindVertexBuffer<DynamicStride>(encoder, buffer.mtlBuffer, buffer.offset + xltdBuffer.translationOffset, buffer.stride,
+ 		                                idx, exists, bindings, binder);
+ 	}
++	if (pipeline->getUndescribedVertexInputBinding() >= 0) {
++		uint32_t idx = pipeline->getMetalBufferIndexForVertexAttributeBinding(pipeline->getUndescribedVertexInputBinding());
++		if (!exists.buffers.get(idx) || bindings.buffers[idx] != MVKStageResourceBindings::ZeroBuffer()) {
++			static constexpr uint32_t zeros[4] = {};
++			binder.setBytes(encoder, zeros, sizeof(zeros), idx);
++			exists.buffers.set(idx);
++			bindings.buffers[idx] = MVKStageResourceBindings::ZeroBuffer();
++		}
++	}
+ }
+ 
+ static void bindVertexBuffers(id<MTLCommandEncoder> encoder,
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.h b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.h
+index e385e9bd..c205a93e 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.h
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.h
+@@ -314,6 +314,11 @@ public:
+ 	const MVKRenderStateData& getStaticStateData() const { return _staticStateData; }
+ 	/** Returns a list of the vertex buffers used by this pipeline by Vulkan buffer ID */
+ 	const MVKStaticBitSet<kMVKMaxBufferCount>& getVkVertexBuffers() const { return _vkVertexBuffers; }
++	/**
++	 * Returns the vertex attribute binding that supplies zeros to the vertex shader inputs that
++	 * the app did not describe, or a negative value if the pipeline has no such inputs.
++	 */
++	int32_t getUndescribedVertexInputBinding() const { return _undescribedVertexInputBinding; }
+ 	/** Returns a list of the vertex buffers used by this pipeline by Metal buffer ID */
+ 	const MVKStaticBitSet<kMVKMaxBufferCount>& getMtlVertexBuffers() const { return _mtlVertexBuffers; }
+ 	const VkViewport* getViewports() const { return _viewports; }
+@@ -342,8 +347,10 @@ protected:
+     void initMTLRenderPipelineState(const VkGraphicsPipelineCreateInfo* pCreateInfo, const mvk::SPIRVTessReflectionData& reflectData, VkPipelineCreationFeedback* pPipelineFB, const VkPipelineShaderStageCreateInfo* pVertexSS, VkPipelineCreationFeedback* pVertexFB, const VkPipelineShaderStageCreateInfo* pTessCtlSS, VkPipelineCreationFeedback* pTessCtlFB, const VkPipelineShaderStageCreateInfo* pTessEvalSS, VkPipelineCreationFeedback* pTessEvalFB, const VkPipelineShaderStageCreateInfo* pFragmentSS, VkPipelineCreationFeedback* pFragmentFB);
+     void initShaderConversionConfig(mvk::SPIRVToMSLConversionConfiguration& shaderConfig, const VkGraphicsPipelineCreateInfo* pCreateInfo, const mvk::SPIRVTessReflectionData& reflectData);
+ 	void initReservedVertexAttributeBufferCount(const VkGraphicsPipelineCreateInfo* pCreateInfo);
++	void initUndescribedVertexInputs(const VkGraphicsPipelineCreateInfo* pCreateInfo);
+     void addVertexInputToShaderConversionConfig(mvk::SPIRVToMSLConversionConfiguration& shaderConfig, const VkGraphicsPipelineCreateInfo* pCreateInfo);
+     void addNextStageInputToShaderConversionConfig(mvk::SPIRVToMSLConversionConfiguration& shaderConfig, SPIRVShaderInputs& inputs);
++    void addUnwrittenOutputsToShaderConversionConfig(mvk::SPIRVToMSLConversionConfiguration& shaderConfig, const SPIRVShaderOutputs& outputs, const VkPipelineShaderStageCreateInfo* pFragmentSS);
+     void addPrevStageOutputToShaderConversionConfig(mvk::SPIRVToMSLConversionConfiguration& shaderConfig, SPIRVShaderOutputs& outputs);
+     MTLRenderPipelineDescriptor* newMTLRenderPipelineDescriptor(const VkGraphicsPipelineCreateInfo* pCreateInfo, const mvk::SPIRVTessReflectionData& reflectData, const VkPipelineShaderStageCreateInfo* pVertexSS, VkPipelineCreationFeedback* pVertexFB, const VkPipelineShaderStageCreateInfo* pFragmentSS, VkPipelineCreationFeedback* pFragmentFB);
+     MTLComputePipelineDescriptor* newMTLTessVertexStageDescriptor(const VkGraphicsPipelineCreateInfo* pCreateInfo, const mvk::SPIRVTessReflectionData& reflectData, mvk::SPIRVToMSLConversionConfiguration& shaderConfig, const VkPipelineShaderStageCreateInfo* pVertexSS, VkPipelineCreationFeedback* pVertexFB, const VkPipelineShaderStageCreateInfo* pTessCtlSS, MVKMTLFunction* pVtxFunctions);
+@@ -381,6 +388,8 @@ protected:
+ 	MTLSamplePosition _sampleLocations[kMVKMaxSampleCount];
+ 	MVKSmallVector<MVKTranslatedVertexBinding> _translatedVertexBindings;
+ 	MVKSmallVector<MVKZeroDivisorVertexBinding> _zeroDivisorVertexBindings;
++	std::vector<mvk::SPIRVShaderInterfaceVariable> _undescribedVertexInputs;
++	int32_t _undescribedVertexInputBinding = -1;
+ 	MVKSmallVector<MVKShaderStage> _stagesUsingPhysicalStorageBufferAddressesCapability;
+ 	MVKSmallVector<uint32_t, kMVKDefaultAttachmentCount> _colorAttachmentLocations;
+ 	std::unordered_map<uint32_t, id<MTLRenderPipelineState>> _multiviewMTLPipelineStates;
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+index 5d791913..0d39f80b 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+@@ -1184,13 +1184,18 @@ static bool usesConstantColor(MVKRenderStateFlags dynamic, const VkPipelineColor
+ 
+ 	SPIRVShaderOutputs vtxOutputs;
+ 	std::string errorLog;
+-	if (!getShaderOutputs(_vertexModule->getSPIRV(), spv::ExecutionModelVertex, pVertexSS->pName, vtxOutputs, errorLog) ) {
++	auto& vtInterface = _vertexModule->getInterface(spv::ExecutionModelVertex, pVertexSS->pName);
++	vtxOutputs.assign(vtInterface.outputs.begin(), vtInterface.outputs.end());
++	errorLog = vtInterface.errorLog;
++	if ( !errorLog.empty() ) {
+ 		setConfigurationResult(reportError(VK_ERROR_INITIALIZATION_FAILED, "Failed to get vertex outputs: %s", errorLog.c_str()));
+ 		return nil;
+ 	}
+ 
+ 	// Add shader stages. Compile vertex shader before others just in case conversion changes anything...like rasterizaion disable.
++	addUnwrittenOutputsToShaderConversionConfig(shaderConfig, vtxOutputs, pFragmentSS);
+ 	if (!addVertexShaderToPipeline(plDesc, pCreateInfo, shaderConfig, pVertexSS, pVertexFB, pFragmentSS)) { return nil; }
++	shaderConfig.shaderOutputs.clear();
+ 
+ 	// Vertex input
+ 	// This needs to happen before compiling the fragment shader, or we'll lose information on vertex attributes.
+@@ -1311,7 +1316,10 @@ static MTLVertexFormat mvkAdjustFormatVectorToSize(MTLVertexFormat format, uint3
+ 	SPIRVShaderOutputs vtxOutputs;
+ 	SPIRVShaderInputs teInputs;
+ 	std::string errorLog;
+-	if (!getShaderOutputs(_vertexModule->getSPIRV(), spv::ExecutionModelVertex, pVertexSS->pName, vtxOutputs, errorLog) ) {
++	auto& vtInterface = _vertexModule->getInterface(spv::ExecutionModelVertex, pVertexSS->pName);
++	vtxOutputs.assign(vtInterface.outputs.begin(), vtInterface.outputs.end());
++	errorLog = vtInterface.errorLog;
++	if ( !errorLog.empty() ) {
+ 		setConfigurationResult(reportError(VK_ERROR_INITIALIZATION_FAILED, "Failed to get vertex outputs: %s", errorLog.c_str()));
+ 		return nil;
+ 	}
+@@ -1359,16 +1367,21 @@ static MTLVertexFormat mvkAdjustFormatVectorToSize(MTLVertexFormat format, uint3
+ 		setConfigurationResult(reportError(VK_ERROR_INITIALIZATION_FAILED, "Failed to get tessellation control outputs: %s", errorLog.c_str()));
+ 		return nil;
+ 	}
+-	if (!getShaderOutputs(_tessEvalModule->getSPIRV(), spv::ExecutionModelTessellationEvaluation, pTessEvalSS->pName, teOutputs, errorLog) ) {
++	auto& teInterface = _tessEvalModule->getInterface(spv::ExecutionModelTessellationEvaluation, pTessEvalSS->pName);
++	teOutputs.assign(teInterface.outputs.begin(), teInterface.outputs.end());
++	errorLog = teInterface.errorLog;
++	if ( !errorLog.empty() ) {
+ 		setConfigurationResult(reportError(VK_ERROR_INITIALIZATION_FAILED, "Failed to get tessellation evaluation outputs: %s", errorLog.c_str()));
+ 		return nil;
+ 	}
+ 
+ 	// Add shader stages. Compile tessellation evaluation shader before others just in case conversion changes anything...like rasterizaion disable.
++	addUnwrittenOutputsToShaderConversionConfig(shaderConfig, teOutputs, pFragmentSS);
+ 	if (!addTessEvalShaderToPipeline(plDesc, pCreateInfo, shaderConfig, tcOutputs, pTessEvalSS, pTessEvalFB, pFragmentSS)) {
+ 		[plDesc release];
+ 		return nil;
+ 	}
++	shaderConfig.shaderOutputs.clear();
+ 
+ 	// Fragment shader - only add if rasterization is enabled
+ 	if (!addFragmentShaderToPipeline(plDesc, pCreateInfo, shaderConfig, teOutputs, pFragmentSS, pFragmentFB)) {
+@@ -1679,6 +1692,16 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+ 	return verifyImplicitBuffers(kMVKShaderStageFragment);
+ }
+ 
++// Returns a four-byte vertex format that a shader input of the specified type can read.
++static MTLVertexFormat mvkVertexFormatForZeros(SPIRType::BaseType baseType) {
++	switch (baseType) {
++		case SPIRType::Float:	return MTLVertexFormatUChar4Normalized;
++		case SPIRType::Int:		return MTLVertexFormatChar4;
++		case SPIRType::UInt:	return MTLVertexFormatUChar4;
++		default:				return MTLVertexFormatInvalid;
++	}
++}
++
+ template<class T>
+ bool MVKGraphicsPipeline::addVertexInputToPipeline(T* inputDesc,
+ 												   const VkPipelineVertexInputStateCreateInfo* pVI,
+@@ -1844,6 +1867,29 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+         _zeroDivisorVertexBindings.emplace_back(binding, stride);
+     }
+ 
++	// Read each vertex shader input that the app did not describe from a constant buffer of zeros.
++	if (_undescribedVertexInputBinding >= 0) {
++		uint32_t vbIdx = getMetalBufferIndexForVertexAttributeBinding(_undescribedVertexInputBinding);
++		bool isUsed = false;
++		for (auto& vi : _undescribedVertexInputs) {
++			if ( !shaderConfig.isShaderInputLocationUsed(vi.location) ) { continue; }
++			auto vaDesc = inputDesc.attributes[vi.location];
++			vaDesc.format = (decltype(vaDesc.format))mvkVertexFormatForZeros(vi.baseType);
++			vaDesc.bufferIndex = (decltype(vaDesc.bufferIndex))vbIdx;
++			vaDesc.offset = 0;
++			isUsed = true;
++		}
++		if (isUsed) {
++			auto vbDesc = inputDesc.layouts[vbIdx];
++			vbDesc.stride = sizeof(uint32_t);
++			vbDesc.stepFunction = (decltype(vbDesc.stepFunction))MTLStepFunctionConstant;
++			vbDesc.stepRate = 0;
++			_mtlVertexBuffers.set(vbIdx);
++		} else {
++			_undescribedVertexInputBinding = -1;
++		}
++	}
++
+ 	return true;
+ }
+ 
+@@ -1914,6 +1960,19 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+ 	plDesc.tessellationPartitionMode = mvkMTLTessellationPartitionModeFromSpvExecutionMode(reflectData.partitionMode);
+ }
+ 
++// Returns the float format whose texels have the same layout as those of the specified 32-bit integer format, if there is one.
++static MTLPixelFormat mvkFloatFormatWithLayoutOf(MTLPixelFormat mtlPixFmt) {
++	switch (mtlPixFmt) {
++		case MTLPixelFormatR32Uint:
++		case MTLPixelFormatR32Sint:		return MTLPixelFormatR32Float;
++		case MTLPixelFormatRG32Uint:
++		case MTLPixelFormatRG32Sint:	return MTLPixelFormatRG32Float;
++		case MTLPixelFormatRGBA32Uint:
++		case MTLPixelFormatRGBA32Sint:	return MTLPixelFormatRGBA32Float;
++		default:						return MTLPixelFormatInvalid;
++	}
++}
++
+ void MVKGraphicsPipeline::addFragmentOutputToPipeline(MTLRenderPipelineDescriptor* plDesc,
+ 													  const VkGraphicsPipelineCreateInfo* pCreateInfo) {
+ 	// Topology
+@@ -1922,6 +1981,19 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+ 
+ 	const VkPipelineRenderingCreateInfo* pRendInfo = getRenderingCreateInfo(pCreateInfo);
+ 
++	// Returns whether the fragment shader writes a float to the location.
++	auto isFloatOutput = [&](uint32_t location) {
++		for (uint32_t i = 0; i < pCreateInfo->stageCount; i++) {
++			auto& ss = pCreateInfo->pStages[i];
++			if (ss.stage != VK_SHADER_STAGE_FRAGMENT_BIT || !_fragmentModule) { continue; }
++			auto& outputs = _fragmentModule->getInterface(spv::ExecutionModelFragment, ss.pName).outputs;
++			return std::any_of(outputs.begin(), outputs.end(), [&](const SPIRVShaderInterfaceVariable& so) {
++				return so.builtin == spv::BuiltInMax && so.location == location && so.baseType == SPIRType::Float && !so.isLocationSpecialized;
++			});
++		}
++		return false;
++	};
++
+ 	// Color attachments - must ignore bad pColorBlendState pointer if rasterization is disabled or subpass has no color attachments
+     if (_isRasterizingColor && pCreateInfo->pColorBlendState) {
+         for (uint32_t caIdx = 0; caIdx < pCreateInfo->pColorBlendState->attachmentCount; caIdx++) {
+@@ -1933,6 +2005,16 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+ 			VkFormat attachFmt = pRendInfo->pColorAttachmentFormats[caIdx];
+ 			MTLPixelFormat mtlPixFmt = getPixelFormats()->getMTLPixelFormat(attachFmt);
+ 			bool supportsBlend = getPixelFormats()->getCapabilities(mtlPixFmt) & kMVKMTLFmtCapsBlend;
++
++			// Vulkan requires the shader output and the attachment to have the same numeric type, but other drivers write
++			// the bits of a mismatched output unchanged, whereas Metal fails to create the pipeline. Declare the attachment
++			// as the float format with the same layout, which writes the same bits. Like any integer attachment, it is not blended.
++			MTLPixelFormat mtlFloatPixFmt = mvkFloatFormatWithLayoutOf(mtlPixFmt);
++			if (mtlFloatPixFmt != MTLPixelFormatInvalid && isFloatOutput(caLoc)) {
++				reportWarning(VK_ERROR_VALIDATION_FAILED, "Fragment shader output %u is a float, but its attachment has format %s. The bits of the float will be written.", caLoc, getPixelFormats()->getName(attachFmt));
++				mtlPixFmt = mtlFloatPixFmt;
++			}
++
+ 			MTLRenderPipelineColorAttachmentDescriptor* colorDesc = plDesc.colorAttachments[caLoc];
+             colorDesc.pixelFormat = mtlPixFmt;
+ 
+@@ -2164,13 +2246,41 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+ 	}
+ 
+ 	// The number of reserved bindings we need for the vertex stage is determined from the largest vertex
+-	// attribute binding number, plus any synthetic buffer bindings created to support translated offsets.
++	// attribute binding number, plus any synthetic buffer bindings created to support translated offsets,
++	// plus one that supplies zeros if the vertex shader reads inputs that the app did not describe.
++	uint32_t vtxBuffCnt = (maxBinding + 1) + xltdBuffCnt;
++	initUndescribedVertexInputs(pCreateInfo);
++	if ( !_undescribedVertexInputs.empty() && vtxBuffCnt < getMetalFeatures().maxPerStageBufferCount ) {
++		_undescribedVertexInputBinding = vtxBuffCnt++;
++	}
+ 	mvkClear<uint32_t>(_reservedVertexAttributeBufferCount.stages, kMVKShaderStageCount);
+-	_reservedVertexAttributeBufferCount.stages[kMVKShaderStageVertex] = (maxBinding + 1) + xltdBuffCnt;
++	_reservedVertexAttributeBufferCount.stages[kMVKShaderStageVertex] = vtxBuffCnt;
+ 	_reservedVertexAttributeBufferCount.stages[kMVKShaderStageTessCtl] = kMVKTessCtlNumReservedBuffers;
+ 	_reservedVertexAttributeBufferCount.stages[kMVKShaderStageTessEval] = kMVKTessEvalNumReservedBuffers;
+ }
+ 
++// Collects the inputs that the vertex shader reads, but for which the app has provided no vertex attribute description.
++// Vulkan requires one, but other drivers read such an input as an undefined value, whereas Metal fails to create the
++// pipeline. Only 32-bit inputs are handled.
++void MVKGraphicsPipeline::initUndescribedVertexInputs(const VkGraphicsPipelineCreateInfo* pCreateInfo) {
++	const VkPipelineShaderStageCreateInfo* pVertexSS = nullptr;
++	for (uint32_t i = 0; i < pCreateInfo->stageCount; i++) {
++		if (pCreateInfo->pStages[i].stage == VK_SHADER_STAGE_VERTEX_BIT) { pVertexSS = &pCreateInfo->pStages[i]; }
++	}
++	if ( !pVertexSS || !_vertexModule ) { return; }
++
++	const VkPipelineVertexInputStateCreateInfo* pVI = pCreateInfo->pVertexInputState;
++	const auto* pVABegin = pVI->pVertexAttributeDescriptions;
++	const auto* pVAEnd = pVABegin + pVI->vertexAttributeDescriptionCount;
++	for (auto& vi : _vertexModule->getInterface(spv::ExecutionModelVertex, pVertexSS->pName).inputs) {
++		if (vi.builtin != spv::BuiltInMax || !vi.isUsed || vi.isLocationSpecialized || vi.location >= getDeviceProperties().limits.maxVertexInputAttributes) { continue; }
++		if (mvkVertexFormatForZeros(vi.baseType) == MTLVertexFormatInvalid) { continue; }
++		if (std::any_of(pVABegin, pVAEnd, [&](const VkVertexInputAttributeDescription& va) { return va.location == vi.location; })) { continue; }
++		reportWarning(VK_ERROR_VALIDATION_FAILED, "Vertex shader reads location %u, which has no vertex attribute description. It will read zeros.", vi.location);
++		_undescribedVertexInputs.push_back(vi);
++	}
++}
++
+ // Initializes the vertex attributes in a shader conversion configuration.
+ void MVKGraphicsPipeline::addVertexInputToShaderConversionConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+                                                                  const VkGraphicsPipelineCreateInfo* pCreateInfo) {
+@@ -2221,6 +2331,18 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+ 
+         shaderConfig.shaderInputs.push_back(si);
+     }
++
++	// Include the inputs the app did not describe, so that the conversion reports whether the shader uses them. They are
++	// included before the shader is looked up in the pipeline cache, and are marked with a binding that no app can use,
++	// so that a cached shader is only reused by a pipeline that leaves the same inputs undescribed.
++	if (_undescribedVertexInputBinding >= 0) {
++		for (auto& vi : _undescribedVertexInputs) {
++			mvk::MSLShaderInput si;
++			si.shaderVar.location = vi.location;
++			si.binding = kMVKUndefinedLargeUInt32;
++			shaderConfig.shaderInputs.push_back(si);
++		}
++	}
+ }
+ 
+ // Initializes the shader outputs in a shader conversion config from the next stage input.
+@@ -2245,6 +2367,36 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+     }
+ }
+ 
++// Initializes the shader outputs in a shader conversion config with the inputs that the fragment shader reads, but which
++// the last stage before it does not write. Vulkan requires that stage to write them, but other drivers read such an input
++// as an undefined value, whereas Metal fails to create the pipeline. The converted shader will write zeros to them.
++void MVKGraphicsPipeline::addUnwrittenOutputsToShaderConversionConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
++																	  const SPIRVShaderOutputs& shaderOutputs,
++																	  const VkPipelineShaderStageCreateInfo* pFragmentSS) {
++	shaderConfig.shaderOutputs.clear();
++	if ( !pFragmentSS || !_fragmentModule ) { return; }
++
++	for (auto& fi : _fragmentModule->getInterface(spv::ExecutionModelFragment, pFragmentSS->pName).inputs) {
++		if (fi.builtin != spv::BuiltInMax || !fi.isUsed || fi.isLocationSpecialized) { continue; }
++		if (std::any_of(shaderOutputs.begin(), shaderOutputs.end(), [&](const SPIRVShaderInterfaceVariable& so) {
++			return so.builtin == spv::BuiltInMax && so.location == fi.location && so.component == fi.component;
++		})) { continue; }
++
++		mvk::MSLShaderInterfaceVariable so;
++		switch (fi.baseType) {
++			case SPIRType::Float:	so.shaderVar.format = MSL_SHADER_VARIABLE_FORMAT_FLOAT32; break;
++			case SPIRType::Int:		so.shaderVar.format = MSL_SHADER_VARIABLE_FORMAT_INT32; break;
++			case SPIRType::UInt:	so.shaderVar.format = MSL_SHADER_VARIABLE_FORMAT_UINT32; break;
++			default:				continue;
++		}
++		so.shaderVar.location = fi.location;
++		so.shaderVar.component = fi.component;
++		so.shaderVar.vecsize = fi.vecWidth;
++		shaderConfig.shaderOutputs.push_back(so);
++		reportWarning(VK_ERROR_VALIDATION_FAILED, "Fragment shader reads location %u, component %u, which no earlier stage writes. It will read zeros.", fi.location, fi.component);
++	}
++}
++
+ // Initializes the shader inputs in a shader conversion config from the previous stage output.
+ void MVKGraphicsPipeline::addPrevStageOutputToShaderConversionConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+                                                                      SPIRVShaderOutputs& shaderOutputs) {
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.h b/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.h
+index c5b74991..c5c2498f 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.h
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.h
+@@ -23,7 +23,11 @@
+ #include "MVKCodec.h"
+ #include "MVKSmallVector.h"
+ #include <MoltenVKShaderConverter/SPIRVToMSLConverter.h>
++#include <MoltenVKShaderConverter/SPIRVReflection.h>
++#include <map>
+ #include <mutex>
++#include <string>
++#include <vector>
+ 
+ #import <Metal/Metal.h>
+ 
+@@ -236,6 +240,13 @@ namespace std {
+ 	};
+ }
+ 
++/** The inputs and outputs of one entry point of a shader module. */
++struct MVKShaderInterface {
++	std::vector<mvk::SPIRVShaderInterfaceVariable> inputs;
++	std::vector<mvk::SPIRVShaderInterfaceVariable> outputs;
++	std::string errorLog;	/**< Why the shader could not be read, or empty if it could. */
++};
++
+ /** Represents a Vulkan shader module. */
+ class MVKShaderModule : public MVKVulkanAPIDeviceObject {
+ 
+@@ -260,6 +271,12 @@ public:
+ 	/** Returns the original SPIR-V code that was specified when this object was created. */
+ 	const std::vector<uint32_t>& getSPIRV() { return _spvConverter.getSPIRV(); }
+ 
++	/**
++	 * Returns the inputs and outputs of an entry point. The SPIR-V is only read the first time,
++	 * because an app may create many pipelines from the same shader module.
++	 */
++	const MVKShaderInterface& getInterface(spv::ExecutionModel model, const char* entryPointName);
++
+     /** Sets the number of threads in a single compute kernel workgroup, per dimension. */
+     void setWorkgroupSize(uint32_t x, uint32_t y, uint32_t z);
+     
+@@ -280,6 +297,8 @@ protected:
+ 	MVKShaderLibrary* _directMSLLibrary;
+ 	MVKShaderModuleKey _key;
+     std::mutex _accessLock;
++	std::map<std::pair<spv::ExecutionModel, std::string>, MVKShaderInterface> _interfaces;
++	std::mutex _interfaceLock;
+ };
+ 
+ 
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.mm b/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.mm
+index 3aa44a44..8c6d09c9 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.mm
+@@ -474,6 +474,23 @@ static uint32_t getWorkgroupDimensionSize(const SPIRVWorkgroupSizeDimension& wgD
+ }
+ 
+ 
++const MVKShaderInterface& MVKShaderModule::getInterface(spv::ExecutionModel model, const char* entryPointName) {
++	std::lock_guard<std::mutex> lock(_interfaceLock);
++	auto [it, isNew] = _interfaces.try_emplace({model, entryPointName});
++	auto& si = it->second;
++	if (isNew) {
++		MVKSmallVector<SPIRVShaderInterfaceVariable, 32> inputs, outputs;
++		if (getShaderInterfaceVariables(getSPIRV(), model, entryPointName, &inputs, &outputs, si.errorLog)) {
++			si.inputs.assign(inputs.begin(), inputs.end());
++			si.outputs.assign(outputs.begin(), outputs.end());
++		} else if (si.errorLog.empty()) {
++			si.errorLog = "The shader could not be read.";
++		}
++	}
++	return si;
++}
++
++
+ #pragma mark Construction
+ 
+ MVKShaderModule::MVKShaderModule(MVKDevice* device,
+diff --git a/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVReflection.h b/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVReflection.h
+index 6e58d48c..0cf0249d 100644
+--- a/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVReflection.h
++++ b/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVReflection.h
+@@ -88,6 +88,9 @@ namespace mvk {
+ 
+ 		/** Whether this variable is actually used (read or written) by the shader. */
+ 		bool isUsed;
++
++		/** Whether the location depends on the length of an array that a specialization constant sets. */
++		bool isLocationSpecialized = false;
+ 	};
+ 	typedef SPIRVShaderInterfaceVariable SPIRVShaderOutput;
+ 
+@@ -233,6 +236,28 @@ namespace mvk {
+ 
+ 	auto addSat = [](uint32_t a, uint32_t b) { return a == uint32_t(-1) ? a : a + b; };
+ 
++	/** Returns the number of locations of a type, if each element takes one. A length set by a specialization constant counts with its default value. */
++	static inline uint32_t getShaderInterfaceElementCount(const SPIRV_CROSS_NAMESPACE::CompilerReflection& reflect,
++														  const SPIRV_CROSS_NAMESPACE::SPIRType& type) {
++		uint32_t arrayLen = 1;
++		if ( !type.array.empty() ) {
++			arrayLen = type.array_size_literal[0] ? type.array[0] : reflect.evaluate_constant_u32(type.array[0]);
++		}
++		return arrayLen * type.columns;
++	}
++
++	/** Returns whether the type holds an array whose length is set by a specialization constant. */
++	static inline bool hasSpecializedArrayLength(const SPIRV_CROSS_NAMESPACE::CompilerReflection& reflect,
++												 const SPIRV_CROSS_NAMESPACE::SPIRType& type) {
++		for (bool isLiteral : type.array_size_literal) {
++			if ( !isLiteral ) { return true; }
++		}
++		for (auto& mbrType : type.member_types) {
++			if (hasSpecializedArrayLength(reflect, reflect.get_type(mbrType))) { return true; }
++		}
++		return false;
++	}
++
+ 	template<typename Vi>
+ 	static inline uint32_t getShaderInterfaceStructMembers(const SPIRV_CROSS_NAMESPACE::CompilerReflection& reflect,
+ 														   Vi& vars, SPIRVShaderInterfaceVariable* pParentFirstMember,
+@@ -256,7 +281,7 @@ namespace mvk {
+ 				isUsed = reflect.has_active_builtin(biType, storage);
+ 			}
+ 			const SPIRV_CROSS_NAMESPACE::SPIRType* type = &reflect.get_type(structType->member_types[mbrIdx]);
+-			uint32_t elemCnt = (type->array.empty() ? 1 : type->array[0]) * type->columns;
++			uint32_t elemCnt = getShaderInterfaceElementCount(reflect, *type);
+ 			for (uint32_t elemIdx = 0; elemIdx < elemCnt; elemIdx++) {
+ 				if (type->basetype == SPIRV_CROSS_NAMESPACE::SPIRType::Struct)
+ 					loc = getShaderInterfaceStructMembers(reflect, vars, pFirstMember, type, storage, patch, loc);
+@@ -289,10 +314,13 @@ namespace mvk {
+ 		return getShaderInterfaceStructMembers(reflect, outputs, pParentFirstMember, structType, storage, patch, loc);
+ 	}
+ 
+-	/** Given a shader in SPIR-V format, returns interface reflection data. */
++	/**
++	 * Given a shader in SPIR-V format, returns interface reflection data on its inputs,
++	 * its outputs, or both. Either may be null.
++	 */
+ 	template<typename Vs, typename Vi>
+-	static inline bool getShaderInterfaceVariables(const Vs& spirv, spv::StorageClass storage, spv::ExecutionModel model,
+-												   const std::string& entryName, Vi& vars, std::string& errorLog) {
++	static inline bool getShaderInterfaceVariables(const Vs& spirv, spv::ExecutionModel model, const std::string& entryName,
++												   Vi* pInputs, Vi* pOutputs, std::string& errorLog) {
+ #ifndef SPIRV_CROSS_EXCEPTIONS_TO_ASSERTIONS
+ 		try {
+ #endif
+@@ -305,10 +333,15 @@ namespace mvk {
+ 			reflect.compile();
+ 			reflect.update_active_builtins();
+ 
+-			vars.clear();
++			if (pInputs) { pInputs->clear(); }
++			if (pOutputs) { pOutputs->clear(); }
+ 
+ 			for (auto varID : reflect.get_active_interface_variables()) {
+-				if (storage != reflect.get_storage_class(varID)) { continue; }
++				auto storage = reflect.get_storage_class(varID);
++				Vi* pVars = storage == spv::StorageClassInput ? pInputs : storage == spv::StorageClassOutput ? pOutputs : nullptr;
++				if ( !pVars ) { continue; }
++				Vi& vars = *pVars;
++				size_t firstVar = vars.size();
+ 
+ 				bool isUsed = true;
+ 				const auto* type = &reflect.get_type(reflect.get_type_from_variable(varID).parent_type);
+@@ -339,7 +372,7 @@ namespace mvk {
+ 					 biType == spv::BuiltInClipDistance || biType == spv::BuiltInCullDistance))
+ 					type = &reflect.get_type(type->parent_type);
+ 
+-				uint32_t elemCnt = (type->array.empty() ? 1 : type->array[0]) * type->columns;
++				uint32_t elemCnt = getShaderInterfaceElementCount(reflect, *type);
+ 				for (uint32_t i = 0; i < elemCnt; i++) {
+ 					if (type->basetype == SPIRV_CROSS_NAMESPACE::SPIRType::Struct) {
+ 						SPIRVShaderInterfaceVariable* pFirstMember = nullptr;
+@@ -349,16 +382,22 @@ namespace mvk {
+ 						loc = addSat(loc, 1);
+ 					}
+ 				}
++				if (hasSpecializedArrayLength(reflect, *type)) {
++					for (size_t i = firstVar; i < vars.size(); i++) { vars[i].isLocationSpecialized = true; }
++				}
+ 			}
+-			// Sort variables by ascending location.
+-			std::stable_sort(vars.begin(), vars.end(), [](const SPIRVShaderInterfaceVariable& a, const SPIRVShaderInterfaceVariable& b) {
+-				return a.location < b.location;
+-			});
+-			// Assign locations to variables that don't have one.
+-			uint32_t loc = -1;
+-			for (SPIRVShaderInterfaceVariable& var : vars) {
+-				if (var.location == uint32_t(-1)) { var.location = loc + 1; }
+-				loc = var.location;
++			for (Vi* pVars : { pInputs, pOutputs }) {
++				if ( !pVars ) { continue; }
++				// Sort variables by ascending location.
++				std::stable_sort(pVars->begin(), pVars->end(), [](const SPIRVShaderInterfaceVariable& a, const SPIRVShaderInterfaceVariable& b) {
++					return a.location < b.location;
++				});
++				// Assign locations to variables that don't have one.
++				uint32_t loc = -1;
++				for (SPIRVShaderInterfaceVariable& var : *pVars) {
++					if (var.location == uint32_t(-1)) { var.location = loc + 1; }
++					loc = var.location;
++				}
+ 			}
+ 			return true;
+ #ifndef SPIRV_CROSS_EXCEPTIONS_TO_ASSERTIONS
+@@ -371,12 +410,12 @@ namespace mvk {
+ 	template<typename Vs, typename Vo>
+ 	static inline bool getShaderOutputs(const Vs& spirv, spv::ExecutionModel model, const std::string& entryName,
+ 										Vo& outputs, std::string& errorLog) {
+-		return getShaderInterfaceVariables(spirv, spv::StorageClassOutput, model, entryName, outputs, errorLog);
++		return getShaderInterfaceVariables(spirv, model, entryName, (Vo*)nullptr, &outputs, errorLog);
+ 	}
+ 	template<typename Vs, typename Vo>
+ 	static inline bool getShaderInputs(const Vs& spirv, spv::ExecutionModel model, const std::string& entryName,
+-										Vo& outputs, std::string& errorLog) {
+-		return getShaderInterfaceVariables(spirv, spv::StorageClassInput, model, entryName, outputs, errorLog);
++										Vo& inputs, std::string& errorLog) {
++		return getShaderInterfaceVariables(spirv, model, entryName, &inputs, (Vo*)nullptr, errorLog);
+ 	}
+ 
+ }
+diff --git a/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVToMSLConverter.cpp b/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVToMSLConverter.cpp
+index 7a6272ca..d1d98da4 100644
+--- a/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVToMSLConverter.cpp
++++ b/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVToMSLConverter.cpp
+@@ -200,6 +200,14 @@ MVK_PUBLIC_SYMBOL bool SPIRVToMSLConversionConfiguration::matches(const SPIRVToM
+ 		if (so.outIsUsedByShader && !containsMatching(other.shaderOutputs, so)) { return false; }
+ 	}
+ 
++	// When the output is not captured, the only outputs listed are those that the shader does not write,
++	// and which are added to it. A shader that lacks one of them can't be used in its place.
++	if ( !options.mslOptions.capture_output_to_buffer ) {
++		for (const auto& so : other.shaderOutputs) {
++			if ( !containsMatching(shaderOutputs, so) ) { return false; }
++		}
++	}
++
+     for (const auto& rb : resourceBindings) {
+         if (rb.resourceBinding.stage == options.entryPointStage &&
+ 			rb.outIsUsedByShader &&

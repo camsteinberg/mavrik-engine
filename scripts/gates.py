@@ -27,6 +27,7 @@ import unicodedata
 from assemble import (EPIC_STANDIN, GAME_MODE_KEYS, LOADER_BUNDLE, LOADER_BUNDLE_EXE, LOADER_BUNDLE_NO_GAME_MODE,
                       LOADER_BUNDLE_NO_GAME_MODE_EXE, NOT_CARRIED, OPENED_BY, loader_bundle_plist,
                       sha256 as sha256_file)
+from buildinfo import moltenvk_patches
 from pesign import signature_problems
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -102,6 +103,7 @@ def compile_tool(work, name, frameworks=()):
 
 
 PE_COMPILERS = {"64": "x86_64-w64-mingw32-gcc", "32": "i686-w64-mingw32-gcc"}
+PE_CXX = "x86_64-w64-mingw32-g++"
 
 
 def compile_pe_tool(work, name, bits, libs, extra=()):
@@ -521,6 +523,64 @@ def dxmt_check(engine, ctx):
 def gate_dxmt(engine, ctx):
     problems, notes = dxmt_check(engine, ctx)
     return not problems, "; ".join(notes), problems
+
+
+# ---------------------------------------------------------------- moltenvk and vulkan
+
+MOLTENVK = "lib/libMoltenVK.dylib"
+
+
+def moltenvk_check(engine, ctx):
+    """(problems, notes): the engine's libMoltenVK.dylib is the one build-moltenvk.sh made from the pinned source
+    and this repository's patches, for the engine's macOS target, with no build path."""
+    pin = ctx["inputs"]["inputs"]["moltenvk-source"]
+    try:
+        rec = json.load(open(os.path.join(engine, "build-info.json")))["moltenvk"]
+    except (OSError, KeyError, ValueError) as e:
+        return [f"build-info.json has no MoltenVK record ({e})"], []
+    problems, have = [], moltenvk_patches()
+    if rec.get("commit") != pin["commit"]:
+        problems.append(f"built from MoltenVK {rec.get('commit')}, pinned {pin['commit']}")
+    if rec.get("patches") != have:
+        problems.append(f"built with patches {rec.get('patches')}, the recipe has {have}")
+    path = os.path.join(engine, MOLTENVK)
+    if not os.path.isfile(path):
+        return problems + [f"{MOLTENVK} is missing"], []
+    if sha256_file(path) != rec.get("file"):
+        problems.append(f"{MOLTENVK} is not the file build-moltenvk.sh made")
+    target = ctx["inputs"]["engine"]["macos_deployment_target"]
+    if macho_minos(path) != target:
+        problems.append(f"{MOLTENVK} needs macOS {macho_minos(path)}, the engine {target}")
+    data = open(path, "rb").read()
+    hits = [n for n in build_paths(ctx) + [os.path.expanduser("~")] if n.encode() in data]
+    if hits:
+        problems.append(f"{MOLTENVK} contains {', '.join(hits)}")
+    return problems, [f"MoltenVK {pin['commit'][:10]} from its pinned source with {', '.join(p['file'] for p in have)}",
+                      f"revision {rec.get('revision', '')[:8]}", f"needs macOS {target}", "no build or home path"]
+
+
+def gate_moltenvk(engine, ctx):
+    problems, notes = moltenvk_check(engine, ctx)
+    return not problems, "; ".join(notes), problems
+
+
+def vulkan_check(engine, ctx):
+    """tools/vulkanprobe.cpp in a fresh prefix: Vulkan through Wine's vulkan-1.dll on the engine's own MoltenVK."""
+    src, exe = os.path.join(REPO, "tools", "vulkanprobe.cpp"), os.path.join(ctx["work"], "tools", "vulkanprobe64.exe")
+    if stale(exe, src) or stale(exe, os.path.join(REPO, "tools", "vulkanprobe", "shaders.h")):
+        os.makedirs(os.path.dirname(exe), exist_ok=True)
+        headers = os.path.join(ctx["work"], "moltenvk-install", ".build", "include")
+        subprocess.run([PE_CXX, "-std=c++20", "-O1", "-s", "-static", "-I", headers, "-o", exe, src], check=True)
+    problems, probed, _ = probe_check(engine, [(exe, [])], [MOLTENVK], extra_env={"MVK_CONFIG_LOG_LEVEL": "0"}, draws=True)
+    return problems, probed
+
+
+def gate_vulkan(engine, ctx):
+    device = metal_device(ctx["work"])
+    if not device:
+        return None, "SKIP: this machine has no Metal device, so MoltenVK cannot run here", []
+    problems, probed = vulkan_check(engine, ctx)
+    return not problems, f"Metal device {device}; " + "; ".join(probed), problems
 
 
 def addons_versions(addons_c):
@@ -2327,7 +2387,8 @@ def gate_cpu(engine, ctx):
 GATES = [("relocatable", gate_relocatable), ("weakimports", gate_weakimports), ("dlopen", gate_dlopen),
          ("pe32", gate_pe32), ("winemac", gate_winemac), ("addons", gate_addons), ("wine", gate_wine),
          ("fonts", gate_fonts), ("media", gate_media), ("licences", gate_licences), ("nogpl", gate_nogpl),
-         ("identity", gate_identity), ("buildpaths", gate_buildpaths), ("dxmt", gate_dxmt), ("d3d11", gate_d3d11),
+         ("identity", gate_identity), ("buildpaths", gate_buildpaths), ("dxmt", gate_dxmt), ("moltenvk", gate_moltenvk),
+         ("vulkan", gate_vulkan), ("d3d11", gate_d3d11),
          ("d2d", gate_d2d), ("playback", gate_playback), ("steamredirect", gate_steamredirect),
          ("dockname", gate_dockname), ("controllers", gate_controllers), ("gamemode", gate_gamemode),
          ("cmdline", gate_cmdline), ("prependskip", gate_prependskip), ("epicstandin", gate_epicstandin),

@@ -584,6 +584,42 @@ def run(engine, work):
     case(results, "dxmt", "a build record naming a patch the recipe does not have", G.dxmt_check(bad, ctx)[0],
          r"built with patches")
 
+    # moltenvk: the engine's MoltenVK and build record in a scratch engine, with the file changed by one byte at its end,
+    # and a build record listing another patch.
+    def moltenvk_engine(name):
+        root = os.path.join(tmp, name)
+        os.makedirs(os.path.join(root, "lib"), exist_ok=True)
+        shutil.copy(os.path.join(engine, G.MOLTENVK), os.path.join(root, G.MOLTENVK))
+        shutil.copy(os.path.join(engine, "build-info.json"), os.path.join(root, "build-info.json"))
+        return root
+    bad = moltenvk_engine("moltenvk-changed")
+    with open(os.path.join(bad, G.MOLTENVK), "ab") as f:
+        f.write(b"\0")
+    case(results, "moltenvk", "MoltenVK's file with one byte added", G.moltenvk_check(bad, ctx)[0],
+         r"libMoltenVK\.dylib is not the file build-moltenvk\.sh made")
+    bad = moltenvk_engine("moltenvk-patches")
+    info = json.load(open(os.path.join(bad, "build-info.json")))
+    info["moltenvk"]["patches"].pop()
+    json.dump(info, open(os.path.join(bad, "build-info.json"), "w"))
+    case(results, "moltenvk", "a build record without one of the recipe's patches", G.moltenvk_check(bad, ctx)[0],
+         r"built with patches")
+
+    # vulkan: an engine clone whose MoltenVK is Khronos' own release (SELFTEST_STOCK_MOLTENVK), as revision 18 had it.
+    stock = os.environ.get("SELFTEST_STOCK_MOLTENVK")
+    if stock and G.metal_device(ctx["work"]):
+        bad = os.path.join(tmp, "vulkan-stock")
+        clone(engine, bad)
+        os.remove(os.path.join(bad, G.MOLTENVK))
+        shutil.copy(stock, os.path.join(bad, G.MOLTENVK))
+        patched = ["layouts", "attributes", "inputs", "inputs: components", "integers: R32_UINT", "integers: not blended",
+                   "integers: R32G32B32A32_SINT", "cache: data without asking its size"]
+        case(results, "vulkan", "MoltenVK without moltenvk/patches", G.vulkan_check(bad, ctx)[0],
+             r"^vulkanprobe64\.exe: (layouts|attributes|inputs|integers|cache)\b.* failed",
+             [rf"^vulkanprobe64\.exe: {re.escape(p)} failed" for p in patched])
+    else:
+        skipped(results, "vulkan", "MoltenVK without moltenvk/patches",
+                "SELFTEST_STOCK_MOLTENVK is not set, or this machine has no Metal device")
+
     def dxmt_nvngx(name, change):
         root = dxmt_engine(name)
         path = os.path.join(root, "lib", "wine", G.DXMT_SIGNED)

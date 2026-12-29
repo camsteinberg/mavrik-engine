@@ -1,0 +1,75 @@
+From: Aarav Rai <226586220+Rai-Aarav@users.noreply.github.com>
+Date: Mon, 16 Nov 2026 05:13:26 +0000
+Subject: Fix pipeline cache data retrieval and tolerate invalid initial data.
+
+(from MoltenVK pull request 2904)
+
+vkGetPipelineCacheData() returned no data when an application passed a buffer without
+asking for the size first, and vkCreatePipelineCache() failed on a file cut off by an
+interrupted save.
+---
+
+diff --git a/Docs/Whats_New.md b/Docs/Whats_New.md
+index cd90526a..0664aee3 100644
+--- a/Docs/Whats_New.md
++++ b/Docs/Whats_New.md
+@@ -29,6 +29,9 @@ Released TBD
+ - Fix `VkDeviceMemory` imported from a `MTLTexture` not backing the image bound to it, and over-releasing that texture.
+ - Fix leak of the `MTLBuffer` of a host-coherent `VkDeviceMemory` that also holds a `MTLTexture`.
+ - Fix pipeline cache matching incompatible shaders when the only difference was in dynamic buffer offset usage.
++- Fix `vkGetPipelineCacheData()` returning no data when the data is requested without first querying its size,
++  or when the pipeline cache has changed since its size was queried.
++- Fix `vkCreatePipelineCache()` failing when the initial data is truncated or otherwise invalid.
+ 
+ 
+ 
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+index 47bbd4fc..5d791913 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+@@ -2586,6 +2586,17 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+ 
+ 		if ( !pDataSize ) { return VK_SUCCESS; }
+ 
++		// The size is unknown if this is the first request, or if the cache content has changed
++		// since the size was last determined. The app is not required to query the size before
++		// retrieving the data, and other threads may add to the cache between the two requests,
++		// so the size must be established before it is compared to the size of the app's buffer.
++		if (_dataSize == 0) {
++			mvk::countbuf cb;
++			ostream outStream(&cb);
++			writeData(outStream, true);
++			_dataSize = cb.buffSize;
++		}
++
+ 		if (pData) {
+ 			if (*pDataSize >= _dataSize) {
+ 				mvk::membuf mb((char*)pData, _dataSize);
+@@ -2598,12 +2609,6 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+ 				return VK_INCOMPLETE;
+ 			}
+ 		} else {
+-			if (_dataSize == 0) {
+-				mvk::countbuf cb;
+-				ostream outStream(&cb);
+-				writeData(outStream, true);
+-				_dataSize = cb.buffSize;
+-			}
+ 			*pDataSize = _dataSize;
+ 			return VK_SUCCESS;
+ 		}
+@@ -2731,8 +2736,12 @@ static void setDepthClipConfig(SPIRVToMSLConversionConfiguration& shaderConfig,
+ 			}
+ 		}
+ 
+-	} catch (cereal::Exception& ex) {
+-		setConfigurationResult(reportError(VK_ERROR_INITIALIZATION_FAILED, "Error reading pipeline cache data: %s", ex.what()));
++	} catch (std::exception& ex) {
++		// The app is not required to validate the initial data beyond what it can learn from the header,
++		// and that data may have been truncated or otherwise damaged, for example by an interrupted save.
++		// Unusable data is not an error. Keep the entries that were read successfully, ignore the rest,
++		// and leave it to the app to repopulate the cache as it creates pipelines.
++		reportMessage(MVK_CONFIG_LOG_LEVEL_WARNING, "Pipeline cache initial data is incomplete or invalid, and was not fully loaded: %s", ex.what());
+ 	}
+ #else
+ 	setConfigurationResult(reportError(VK_ERROR_INITIALIZATION_FAILED, "Pipeline cache serialization is unavailable. To enable pipeline cache serialization, build MoltenVK with MVK_USE_CEREAL=1 build setting."));

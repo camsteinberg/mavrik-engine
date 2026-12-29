@@ -107,6 +107,14 @@ jobs:
           path: work/dxmt-install
           key: ${{ steps.keys.outputs.dxmt }}
 
+      - name: Restore the MoltenVK build
+        id: moltenvk-cache
+        if: ${{ !inputs.fresh }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: work/moltenvk-install
+          key: ${{ steps.keys.outputs.moltenvk }}
+
       - name: Restore our Unix libraries
         id: deps-cache
         if: ${{ !inputs.fresh }}
@@ -154,6 +162,13 @@ jobs:
         with:
           path: work/dxmt-install
           key: ${{ steps.keys.outputs.dxmt }}
+
+      - name: Save the MoltenVK build
+        if: ${{ always() && steps.moltenvk-cache.outputs.cache-hit != 'true' && hashFiles('work/moltenvk-install/.stamp') != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: work/moltenvk-install
+          key: ${{ steps.keys.outputs.moltenvk }}
 
       - name: Save our Unix libraries
         if: ${{ always() && steps.deps-cache.outputs.cache-hit != 'true' && hashFiles('work/deps/.stamp') != '' }}

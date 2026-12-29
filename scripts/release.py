@@ -10,7 +10,8 @@
 A release carries the engine, its checksum, and the source of every part whose licence asks for
 it: Wine (the CrossOver source archive and this repository's patches), GnuTLS (with libtasn1), Nettle,
 GMP, Wine Mono, Wine Gecko, DXMT (its source with submodules, this repository's dxmt/patches in the recipe archive,
-and the source of the Wine start-up code its winemetal.dll carries), and the LGPL parts of the
+and the source of the Wine start-up code its winemetal.dll carries), MoltenVK (its source with its libraries,
+and its patches in the recipe archive), and the LGPL parts of the
 media component: the exact tarballs GStreamer's build recipes (cerbero 1.28.9) built them from, and
 cerbero itself, which holds the patches it applied. A part whose source is not pinned (an input with
 role "source", or an entry in "release_sources") stops the release.
@@ -24,8 +25,8 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The recipe folders and files the recipe archive carries (never bridge/, which has its own release).
 RECIPE_PARTS = ["README.md", "Makefile", "CREDITS.md", "NOTICE.md", "LICENSE", "inputs.json", "docs", "patches",
-                "dxmt", "scripts", "tools", ".github"]
-NEEDS_SOURCE = ["wine", "gmp", "nettle", "gnutls", "wine-mono", "wine-gecko", "dxmt",
+                "dxmt", "moltenvk", "scripts", "tools", ".github"]
+NEEDS_SOURCE = ["wine", "gmp", "nettle", "gnutls", "wine-mono", "wine-gecko", "dxmt", "moltenvk",
                 "media:gstreamer", "media:glib", "media:ffmpeg", "media:proxy-libintl", "media:mpg123",
                 "media:cerbero"]
 

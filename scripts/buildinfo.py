@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Small build helpers.
 
-  buildinfo.py keys INPUTS                  print the cache keys (also build.sh's and build-dxmt.sh's stamps) and the engine version
+  buildinfo.py keys INPUTS                  print the cache keys (also the build steps' stamps) and the engine version
   buildinfo.py toolchain                    print the toolchain this machine builds with, as JSON
   buildinfo.py write INPUTS WORK ENGINE     write ENGINE/build-info.json, the engine's build record
 
@@ -43,6 +43,13 @@ def digest(*parts):
 def patches(folder="patches"):
     d = os.path.join(REPO, folder)
     return sorted(os.path.join(d, p) for p in os.listdir(d) if p.endswith(".patch"))
+
+
+def moltenvk_patches():
+    """MoltenVK's patches as the build record lists them: name under moltenvk/patches, and sha256."""
+    root = os.path.join(REPO, "moltenvk", "patches")
+    found = patches(os.path.join("moltenvk", "patches")) + patches(os.path.join("moltenvk", "patches", "spirv-cross"))
+    return [{"file": os.path.relpath(p, root), "sha256": hashlib.sha256(open(p, "rb").read()).hexdigest()} for p in found]
 
 
 def first_line(cmd):
@@ -109,6 +116,7 @@ def keys(inputs_path):
     dxmt = digest(pins["dxmt-source"], pins["dxmt-wine"], pins["meson"], pins["ninja"], llvm, unix_tools, pe_tools,
                   os.path.join(s, "build-dxmt.sh"), os.path.join(s, "pesign.py"),
                   *patches(os.path.join("dxmt", "patches")))
+    moltenvk = digest(pins["moltenvk-source"], target, unix_tools, os.path.join(s, "build-moltenvk.sh"), moltenvk_patches())
     cx = pins["crossover-sources"]["version"]
     version = f"cx{cx}-r{doc['engine']['revision']}"
     print(f"downloads=downloads-{downloads}")
@@ -116,6 +124,7 @@ def keys(inputs_path):
     print(f"wine=wine-{wine}")
     print(f"dxmt-llvm=dxmt-llvm-{llvm}")
     print(f"dxmt=dxmt-{dxmt}")
+    print(f"moltenvk=moltenvk-{moltenvk}")
     print(f"version={version}")
 
 
@@ -151,6 +160,8 @@ def write(inputs_path, work, engine):
         # DXMT, built from source with dxmt/patches (build-dxmt.sh's record): its commit, version string,
         # patches, each file's sha256 and the tools.
         "dxmt": json.load(open(os.path.join(work, "dxmt-install", ".build", "dxmt.json"))),
+        # MoltenVK, built from source with moltenvk/patches (build-moltenvk.sh's record).
+        "moltenvk": json.load(open(os.path.join(work, "moltenvk-install", ".build", "moltenvk.json"))),
         # What Wine was compiled with (recorded by build-wine.sh), and what assembled the engine.
         "toolchain": json.load(open(built_with)) if os.path.exists(built_with) else None,
         "assembled_with": toolchain(),

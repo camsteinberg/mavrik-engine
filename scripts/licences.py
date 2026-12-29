@@ -99,7 +99,7 @@ COMPONENT_INFO = {
     "wine": ("LGPL-2.1-or-later", "Wine, built from CodeWeavers' published CrossOver sources, with this repository's patches"),
     "wine-mono": ("MIT AND LGPL-2.1-or-later AND others, see COPYING", "Wine Mono, the .NET runtime Wine uses"),
     "wine-gecko": ("MPL-2.0", "Wine Gecko, the HTML engine Wine uses"),
-    "moltenvk": ("Apache-2.0 (with cereal: BSD-3-Clause)", "MoltenVK, Vulkan on Metal"),
+    "moltenvk": ("Apache-2.0 (with cereal: BSD-3-Clause)", "MoltenVK, Vulkan on Metal, with this repository's patches"),
     "dxmt": ("LGPL-2.1-or-later (releases up to v0.80 were MIT, see LICENSE.OLD; with LLVM: Apache-2.0 WITH "
              "LLVM-exception, and others listed)", "DXMT, Direct3D 10 and 11 on Metal (64-bit files)"),
     "gmp": ("LGPL-3.0-or-later OR GPL-2.0-or-later", "GNU MP, used by GnuTLS"),
@@ -124,7 +124,7 @@ COMPONENT_INFO = {
 BRIDGE_FILES = {"lsteamclient.dll": "lsteamclient", "lsteamclient.so": "lsteamclient", "steam.exe": "steam-helper"}
 # Where each component's source is (an input, or a release source).
 SOURCE_KEY = {"wine": "crossover-sources", "wine-mono": "wine-mono-source", "wine-gecko": "wine-gecko-source",
-              "moltenvk": "moltenvk", "dxmt": "dxmt-source", "gmp": "gmp", "nettle": "nettle", "gnutls": "gnutls",
+              "moltenvk": "moltenvk-source", "dxmt": "dxmt-source", "gmp": "gmp", "nettle": "nettle", "gnutls": "gnutls",
               "freetype": "freetype", "sdl3": "sdl3", "sdl2-compat": "sdl2-compat",
               "liberation-fonts": "liberation-fonts"}
 
@@ -187,7 +187,11 @@ def write(work, engine, repo):
         f"source ({mono['url']}).\n")
     put("wine-gecko", "MPL-2.0.txt", text_of(paths, "spdx-mpl-2.0"))
     put("wine-gecko", "license.html", gecko_notices(inputs, engine))
-    put_file("moltenvk", "LICENSE", os.path.join(work, "notices", "MoltenVK-LICENSE"))
+    moltenvk = json.load(open(os.path.join(work, "moltenvk-install", ".build", "moltenvk.json")))
+    put_file("moltenvk", "LICENSE", os.path.join(work, "moltenvk-install", ".build", "LICENSE"))
+    put("moltenvk", "README.txt", f"MoltenVK ({inputs['inputs']['moltenvk-source']['version']}) is under the Apache License 2.0 (LICENSE). "
+        "This engine builds it from source with changes to MoltenVK and to SPIRV-Cross, which it includes: the patches "
+        + ", ".join(p["file"] for p in moltenvk["patches"]) + " (moltenvk/patches in mavrik-engine). Each names its author.\n")
     put("moltenvk", "cereal-LICENSE", text_of(paths, "cereal-license"))
     put("moltenvk", "SPIRV-Cross-LICENSE", text_of(paths, "spirv-cross-license"))
     put("moltenvk", "SPIRV-Tools-LICENSE", text_of(paths, "spirv-tools-license"))

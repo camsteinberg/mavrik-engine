@@ -29,7 +29,7 @@ The Steam bridge is built afterwards from the same directory. See [bridge](../br
 
 ## Tests
 
-`make check` verifies the finished engine and runs small Windows programs in it. They cover graphics, video, fonts,
+`make check` verifies the finished engine and runs small Windows programs in it. They cover graphics, Vulkan, video, fonts,
 controllers, TLS and the Steam loader. Some open windows, so run it in a logged-in session. Results are written to
 `work/gates`.
 

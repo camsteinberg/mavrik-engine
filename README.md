@@ -54,7 +54,7 @@ make check
 ```
 
 The engine is written to `work/out`. The changes to each component are in [patches](patches/README.md),
-[dxmt](dxmt/README.md) and [bridge](bridge/README.md).
+[dxmt](dxmt/README.md), [moltenvk](moltenvk/README.md) and [bridge](bridge/README.md).
 
 ## Reporting issues
 
