@@ -123,8 +123,9 @@ if ! cmp -s include/config.h "$WORK/wine-install/.build/config.h"; then
     diff "$WORK/wine-install/.build/config.h" include/config.h | sed -n '1,40p'
     echo "::error::configure gave the bridge another config.h than the engine's"; exit 1
 fi
-# config.h does not show every setting (CFLAGS, LDFLAGS, CC), so the command line must match too.
-cmdline() { sed -n 's|^  \$ .*/configure |configure |p' "$1" | sed -n 1p; }
+# config.h does not show every setting (CFLAGS, LDFLAGS, CC), so the command line must match too, but for
+# the work folder's own path: a Wine built in another folder and restored here keeps that folder's.
+cmdline() { sed -n 's|^  \$ .*/configure |configure |p' "$1" | sed -n 1p | sed -E "s|(-ffile-prefix-map=)[^ ']*/=|\1WORK/=|g"; }
 engine_cmd="$(cmdline "$WORK/wine-install/.build/config.log")"
 [ -n "$engine_cmd" ] || { echo "::error::no configure command line in the engine's config.log"; exit 1; }
 if [ "$(cmdline config.log)" != "$engine_cmd" ]; then
